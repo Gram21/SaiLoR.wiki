@@ -26,6 +26,8 @@ src/platform/browser.ts   →  BrowserAdapter
 Three more exist for the **project editor** (see below):
 - `pickProjectLocation(suggestedName)` — ask where the project JSON should live; writes nothing. Returns a `ProjectLocation` (`handle`, `name`, and — Electron only — an absolute `path`).
 - `pickPdfs()` — pick PDFs to reference; returns `PickedPdf[]` (`name`, plus an absolute `path` on Electron).
+- `pickPdfFolder()` — pick a folder and return every PDF inside it, recursively, as `PickedPdf[]`. Electron walks the filesystem via IPC (`pdf:pickFolder`); the browser reuses the same `webkitdirectory` `<input>` the PDF-viewer's one-time folder grant uses (see `pickPdfFolderViaInput` below), filtered to `.pdf` names.
+- `pickReferenceFile()` — pick a single `.bib`/`.ris`/`.json` reference-manager export; returns `{ text, name }` or null if cancelled. Parsed by `src/model/references.ts`.
 - `relativePdfPaths(pdfs, location)` — the `pdf` values to store, **relative to the JSON's directory**. Electron computes real relative paths via IPC; the browser returns bare file names (the File System Access API exposes no paths).
 
 **Project title.** A project JSON may set a top-level `title`; the app shows it wherever it would otherwise show the file name (toolbar, recents list, Open menu), falling back to the file name when absent. It is a first-class key on `Project` (not swallowed into `extra`, which would duplicate it on save) and is only written when non-empty. The project editor exposes it as a *Project title* field next to the JSON location.
@@ -98,7 +100,9 @@ The entire app state lives in a single Zustand store with immer middleware:
 | `recents` | `RecentEntry[]` | Recently opened projects (max 5, from `platform.getRecents()`) |
 | `helpOpen` | `boolean` | Help dialog visibility |
 | `past` / `future` | `HistoryEntry[]` | Undo/redo stacks for annotation edits (session-only, capped at 100). Each entry is `{ project, paperId }`; thanks to immer's structural sharing, snapshots are cheap references |
-| `aiMarks` | `Record<string, true>` | Fields the AI filled and the reviewer has not looked at yet, keyed `` `${paperId}::${canonicalPath}` `` (see "AI marks" below). Session-only: it lives *beside* the project, so `serializeProject` cannot see it |
+| `aiMarks` | `Record<string, true>` | Fields the AI filled and the reviewer has not looked at yet, keyed `` `${paperId}::${canonicalPath}` `` for a single-reviewer project, or `` `${paperId}::${reviewer}::${canonicalPath}` `` for a multi-reviewer one (see "AI marks" below). Session-only: it lives *beside* the project, so `serializeProject` cannot see it |
+| `currentReviewer` | `string \| null` | Which reviewer's tree is shown/edited — `"1".."N"`, `"consolidation"`, or `null`. Always `null` for a single-reviewer project; also starts `null` for a multi-reviewer one until picked (see "Multiple reviewers & Consolidation" below). Persisted per project in `localStorage`; not an undo step, does not set `dirty` |
+| `consolidationTarget` | `{ path, name, index } \| null` | The field the Consolidation "compare" popup (`ConsolidationDialog`) is showing, or `null` when closed. Session-only |
 
 ### Key Actions
 
@@ -117,8 +121,10 @@ The entire app state lives in a single Zustand store with immer middleware:
 - **`confirmAiMark(paperId, canonicalPath)`** — drops one AI mark; the reviewer clicked into that field (or its label)
 - **`undo()` / `redo()`** — swap the current project snapshot with one from the `past`/`future` stack (and switch to the affected paper). The mutating actions push a snapshot before applying; consecutive edits to the *same* field coalesce into one undo step (a module-level `lastFieldKey` tracks this), while add/remove/paper-switch reset it. History is cleared on project load.
 - **`setHelpOpen(open)`** — shows/hides the help dialog
+- **`selectReviewer(reviewer)`** — switches `currentReviewer` and persists the choice per project. A view switch: no undo step, no `dirty`
+- **`openConsolidation(path, name, index)` / `closeConsolidation()`** — open/close the compare popup for one field
 
-The `containerAt(root, path)` helper walks the annotation tree following `PathSeg[]` (name + index pairs) to reach the container for a given path.
+The `containerAt(root, path)` helper walks the annotation tree following `PathSeg[]` (name + index pairs) to reach the container for a given path. `currentTree(project, currentReviewer, paper, create?)` decides *which* tree that walk starts from — see "Multiple reviewers & Consolidation" below; `setFieldValue`, `addInstance`, `removeInstance`, and `applyAiSuggestions` all call it before touching anything.
 
 ## Component Tree
 
@@ -127,23 +133,29 @@ App (src/App.tsx)
 ├── Toolbar (src/components/Toolbar.tsx)
 │     Open ▾ dropdown (Open file… + recent projects) + Save ▾ dropdown (Save / Save as…)
 │     Font controls (A− A A+), theme toggle (☾/☀), help (?)
+│     Reviewer switch (multi-reviewer projects only), centered on the toolbar — Reviewer 1..N + Consolidation, hidden entirely for a single-reviewer project; pills at ≤5 reviewers, a dropdown above that; see "Multiple reviewers & Consolidation" below
 ├── [if project loaded: workspace — a CSS grid whose column widths come from resizable panes]
 │   ├── PaperList (src/components/PaperList.tsx)
-│   │     List of papers with search box; green dot if hasAnnotations(); click to select
+│   │     List of papers with search box (META / TAGS modes, see below); green dot if the active reviewer has annotations; click to select
 │   ├── Splitter (src/components/Splitter.tsx) ×2  — drag handles between the panes
 │   ├── PdfViewer (src/components/PdfViewer.tsx)
 │   │     react-pdf Document+Page; ResizeObserver for width; zoom controls; multi-page navigation; jump history (back/forward); in-PDF search (Ctrl+F); text selection capture
 │   └── AnnotationPanel (src/components/AnnotationPanel.tsx)
-│         ✦ AI button in the column header (opens AiDialog; disabled while busy, when the paper has no PDF, when the project forbids it, or — by default — always, until the hidden unlock; see "AI-assisted annotation" below)
+│         ✦ AI button in the column header (opens AiDialog; disabled while busy, when the paper has no PDF, when the project forbids it, when no reviewer is picked yet, or — by default — always, until the hidden unlock; see "AI-assisted annotation" below)
+│         renders the tree `currentTree()` routes to for the active reviewer; prompts to pick a reviewer instead of the form when a multi-reviewer project has none selected yet
 │         └── AnnotationNode (src/components/AnnotationNode.tsx) [recursive]
 │               └── Field (src/components/Field.tsx)
-│                     Input control (text/number/checkbox/enum ComboBox) + ⧉ grab-from-PDF button
+│                     Input control (text/number/checkbox/enum ComboBox) + ⧉ grab-from-PDF button + (Consolidation mode only) ⇄ compare button → opens ConsolidationDialog for that field
 ├── [if no project: welcome screen with "Open project…" button + recent projects list]
 ├── AiDialog (src/components/AiDialog.tsx)
 │     Modal driven by useAiStore's phase: pick a target → Start → review table → Apply
 │     └── LlmSettingsDialog (src/components/LlmSettingsDialog.tsx) — manage LLM targets (stacks on top)
 ├── HelpDialog (src/components/HelpDialog.tsx)
 │     Modal overlay with app intro + keyboard shortcuts table
+├── ValidationDialog (src/components/ValidationDialog.tsx)
+│     Modal overlay showing the results of "Validate", scoped to the active reviewer's own tree (or the consolidated one, for Consolidation) — see below
+├── ConsolidationDialog (src/components/ConsolidationDialog.tsx)
+│     Modal overlay reachable only from Consolidation mode's ⇄ button: every reviewer's answer for one field, side by side; picking one writes it into the consolidated tree
 └── ErrorPanel (src/components/ErrorPanel.tsx)
       Modal overlay for load/save errors
 ```
@@ -187,6 +199,14 @@ When a newer release exists, the notice offers a **direct download of the instal
 
 The result — *including a `null`* — is cached in `localStorage` (`slr.updateCheck`) for 24 h, so a private repo or an offline launch doesn't re-request on every startup, and the 60-requests-per-hour unauthenticated rate limit is never a concern.
 
+### PaperList search modes
+
+The paper-list search box (`src/components/PaperList.tsx`) has two modes, toggled by a trigger sitting *inside* the input's right-hand edge, labelled **META** (title + authors + DOI, the default) and **TAGS** (the annotation values recorded in the active reviewer's tree; see `currentTree` above). The trigger is given a fixed width rather than relying on its two labels being the same length: the active state is bold, and bold vs. regular text of equal character count still measures a few px apart, which would reintroduce exactly the reflow the fixed width exists to prevent. It replaced a 🔎/🏷 emoji pair whose differing glyph widths visibly resized the control on every toggle. Both modes share one ranking: filter to papers where every query word matches, then sort by distinct words matched, then total matched characters, then original order — only the haystack differs per mode.
+
+Both haystacks are precomputed once per paper in a `useMemo` keyed on `[papers, schema]`, not re-walked on every keystroke. `papers` is a safe key for annotation content too: the store's immer `set` produces a new paper object — and therefore a new `papers` array — on every field edit, so the memo is invalidated exactly when annotation content actually changes, never stale.
+
+The annotation haystack comes from `annotationText(schema, tree)` (`src/model/annotations.ts`), which mirrors `hasAnnotations`'s recursive walk: it collects every field `value` that is a non-empty string or a number, joined and lowercased. Booleans are skipped — every paper has one per boolean field (defaulting to `false`, never absent), so including "true"/"false" would make almost every paper match. Like the rest of that module, it never throws on a tree that doesn't match the schema's shape.
+
 ### Validation
 
 `src/model/validate.ts` checks a reviewer's annotations against the schema; the **Validate** button in the toolbar runs `validateProject(project)` and `ValidationDialog` shows the result grouped by paper (click a paper to jump to it). Four issue kinds: `required` (a field marked required is empty), `type` (the stored value doesn't match the field's type — the JSON is hand-editable), `enum` (a value outside the field's `options`), and `cardinality` (an instance count outside `[min, max]`).
@@ -198,6 +218,8 @@ The result — *including a `null`* — is cached in `localStorage` (`slr.update
 Fields are marked required by `required: true` in the schema (`ResolvedDef.required`, defaulting to `false`; rejected on a group, which holds no value). The schema editor exposes it as a **Required** checkbox on non-group rows, and the annotation form marks such fields with a red `*`.
 
 Note that `loadProject` normalizes the tree to each node's `min`/`max`, so in practice `cardinality` issues only arise from a project that bypasses the loader.
+
+**On a multi-reviewer project, Validate checks the active reviewer's own tree**, not the consolidated one — unless the active reviewer *is* Consolidation, in which case it checks the tree that actually ships. `runValidation` (`store.ts`) builds this by mapping each paper's `annotations` through `currentTree()` before calling `validateProject`, so `validate.ts` itself needs no reviewer awareness. The **Validate** button is disabled until a reviewer is picked, for the same reason the annotation form is withheld then: there is no "the reviewer" to validate yet.
 
 ### Project editor
 
@@ -214,13 +236,27 @@ Two ways out of the editor: **Save JSON** writes the file and stays put (so you 
 
 - **`src/state/editorStore.ts`** — a separate Zustand+immer store holding the draft. It deliberately works on the **raw JSON shape**, not the loaded `Project`: each paper's `annotations` object is carried through **verbatim** while the schema is edited, so editing the schema never prunes existing annotation data (it is normalized against the new schema the next time the project is opened for annotating). Key pieces: `EditorNode` (a schema node with a client-side `uid`, where `kind: 'group'` means "no `type`" — a name-only sub-tree), `EditorPaper` (which also keeps the PDF's absolute `sourcePath`), `toAnnotationDefs`/`fromAnnotationDefs` (conversion to/from the compact on-disk `AnnotationDef`), `moveNodeIn` (tree move that refuses to drop a node into itself or its own subtree), `buildProjectJson`, and `validateDraft` — which runs the *real* `projectSchema` + `resolveSchema` validators, so the editor cannot produce a file the loader would reject. On save it writes the JSON and hands it straight to the main store via `loadFromText`.
 - **`SchemaTreeEditor.tsx`** — recursive tree exposing the schema's full expressiveness: name, kind (Group / Text / Number / Yes-no), `min`, `max` (with an ∞ checkbox for `max: null` = unbounded repeats), description, enum `options` (string fields only), nesting, add/remove. Native HTML5 drag-and-drop reorders rows and builds nesting: the drop position comes from the pointer's Y within the target row — top 25% → `before`, bottom 25% → `after`, middle → `inside` (nest as a child).
-- **`PapersEditor.tsx`** — add PDFs via a native/browser picker, edit each paper's id/title/authors/DOI and its `pdf` path, reorder by drag, remove.
+- **`PapersEditor.tsx`** — add PDFs one at a time, a whole folder at once, or import a reference-manager export (three buttons next to each other in the header/empty state), edit each paper's id/title/authors/DOI and its `pdf` path, reorder by drag, remove.
 
 **Adding PDFs** (`addPdfs`) does two things beyond appending rows:
 - **Duplicate rejection.** A PDF already referenced is skipped rather than added twice, and the skipped names are reported in a dismissible notice. Identity is `pdfKeys()`: the absolute path when known (Electron) *and* the stored relative path — so re-picking the same file, picking it twice in one dialog, or picking one already listed in an opened project all collapse to one entry. Same-named PDFs in different folders stay distinct.
-- **Title/author auto-fill.** `src/model/pdfMeta.ts` reads each added PDF (`PickedPdf.read()` — an IPC in Electron, `File.arrayBuffer()` in the browser) and pre-fills the fields. It tries the PDF's embedded `Title`/`Author` metadata first, validating it (`isPlausibleTitle` rejects artefacts like "Microsoft Word - paper_final_v3.doc"), then falls back to a layout heuristic on page 1: the largest text near the top is the title (joined across wrapped lines), and the lines under it are the authors. `parseAuthorList` strips affiliation superscripts, footnote daggers, emails and an "Authors:" label; in `strict` mode (used only for the heuristic, which is a *guess*) it also requires each entry to look like a person's name, so a body sentence can't become an author list. Everything is best-effort and only ever pre-fills — rows appear immediately with a name-derived placeholder, extraction patches them in the background, and it never overwrites a value the user has already typed. The pdf.js worker is configured once in `src/platform/pdfjs.ts`, shared by the viewer and the extractor.
+- **Title/author auto-fill.** `src/model/pdfMeta.ts` reads each added PDF (`PickedPdf.read()` — an IPC in Electron, `File.arrayBuffer()` in the browser) and pre-fills the fields. It tries the PDF's embedded `Title`/`Author` metadata first, validating it (`isPlausibleTitle` rejects artefacts like "Microsoft Word - paper_final_v3.doc"), then falls back to a layout heuristic on page 1: the largest text near the top is the title (joined across wrapped lines), and the lines under it are the authors. A line is not a flat string but a list of **segments**, split wherever two runs on the same baseline sit more than `COLUMN_GAP_RATIO` font-sizes apart — a word space is a fraction of the font size even in justified text, a column gutter is several times it. This matters because the common two-column author block puts each author on the *same baseline* with nothing between them but the gutter: joined first, `Jan Keim` and `Angelika Kaplan` read as the single name "Jan KeimAngelika Kaplan", and no amount of later parsing can recover the boundary, since there is no punctuation at it. So authors are parsed per segment. A run whose `width` pdf.js does not report never starts a segment: without it there is no way to know where a run ends, and guessing could cut mid-phrase. `parseAuthorList` strips affiliation superscripts, footnote daggers, emails and an "Authors:" label; in `strict` mode (used only for the heuristic, which is a *guess*) it also requires each entry to look like a person's name, so a body sentence can't become an author list. Everything is best-effort and only ever pre-fills — rows appear immediately with a name-derived placeholder, extraction patches them in the background, and it never overwrites a value the user has already typed. The pdf.js worker is configured once in `src/platform/pdfjs.ts`, shared by the viewer and the extractor.
 
-**Relative PDF paths.** The JSON's location is chosen **up front** (and changeable any time via *Change…*), because a paper's `pdf` is stored **relative to the JSON file**. Each picked PDF keeps its absolute `sourcePath`, so when the location changes `changeLocation()` re-derives every `pdf` against the new directory (`/reviews/x.json` + `/reviews/pdfs/a.pdf` → `pdfs/a.pdf`; move the JSON up a level and it becomes `reviews/pdfs/a.pdf`). This only works in **Electron**, where real filesystem paths exist: the platform methods `pickProjectLocation` / `pickPdfs` / `relativePdfPaths` (see below) compute it via a `paths:relative` IPC (`path.relative(dirname(json), pdf)`, POSIX-separated). In the **browser** the File System Access API exposes no paths, so a picked PDF is stored as its bare file name and the user places it next to the JSON or edits the relative path by hand — the papers editor says so.
+**Adding a whole folder of PDFs** (`addPdfFolder`) is `addPdfs` with a different picker: both funnel into a shared `addPickedPdfs(picked)` closure in `editorStore.ts` that does the duplicate rejection, row creation, and background title/author extraction described above. Only `pickPdfs()` vs `pickPdfFolder()` differs. `pickPdfFolder()` returns every `.pdf` found recursively under the chosen folder — Electron via a plain recursive `readdir` walk over the real filesystem, the browser via the same `webkitdirectory` `<input>` mechanism `ensureLocalPdfGrant()` uses for the PDF-viewer's one-time folder grant (see `pickPdfFolderViaInput` above) — filtered to file names ending in `.pdf`. Reusing that input, rather than writing a second one, keeps the one careful piece of cross-browser logic (the `cancel`-event-not-focus-guess cancellation detection, needed because Firefox's own "Upload N files?" confirmation appears *after* the OS dialog already returns focus) in one place.
+
+**Importing references** (`importReferences`) reads a BibTeX/RIS/CSL-JSON export from a reference manager (Zotero, Mendeley, JabRef, EndNote) and turns each entry into a paper row, without requiring a PDF to already be attached. `src/model/references.ts` (`parseReferences(text, filename)`) is a pure, defensive parser — the format is picked from the extension, content-sniffed as a fallback — that **never throws**: a malformed entry (unbalanced braces, a missing field, an entry with no title) is skipped rather than failing the whole file. For each parsed `RefEntry`, `editorStore.ts` **dedupes against existing rows**: a DOI match (case-insensitive, exact) wins first, else a normalized-title match (lowercased, whitespace-collapsed, punctuation-stripped) — a match fills in that row's *empty* fields only (never overwriting something the reviewer already typed) and counts as "updated" or "already complete" in the summary notice; a non-match adds a new row with `pdf: ''` (or the imported `pdfHint`'s file name as a placeholder, if the reference file named one) for the reviewer to attach a PDF to afterward. The whole import is one undo step. Because `pdf: ''` is something `addPdfs`/`addPdfFolder` never produce, `validateDraft` reports it as a named per-paper issue ("Paper N has no PDF attached") rather than letting it reach `buildProjectJson`/`save()`, which still requires the on-disk `pdf` to be non-empty (`paperSchema` in `src/model/schema.ts` is unchanged — this tolerance is draft-only).
+
+**Highlighting newly added papers.** Every row added by `addPdfs`, `addPdfFolder`, or `importReferences` gets a light-blue border so the reviewer notices the addition and checks the (possibly guessed) metadata — the same idea, and the same `--ai-mark` CSS variable, as the AI-annotation "unconfirmed" marks below. `editorStore.ts` tracks this the same way `aiMarks` does in the main store: a session-only `justAdded: Record<uid, true>`, not part of `EditorSnapshot`/undo (an add already has its own undo step) and never written to the file. It is cleared wholesale on save, on opening a project into the editor, and on closing the editor (`openEditorSession`, `close`, `save`). `PapersEditor.tsx` clears one row's mark (`confirmAdded`) the moment the reviewer focuses any of its fields, mirroring how `Field.tsx` clears an AI mark on focus/click.
+
+**Relative PDF paths.** The JSON's location is chosen **up front** (and changeable any time via *Change…*), because a paper's `pdf` is stored **relative to the JSON file**. Each picked PDF keeps its absolute `sourcePath`, so when the location changes `changeLocation()` re-derives every `pdf` against the new directory (`/reviews/x.json` + `/reviews/pdfs/a.pdf` → `pdfs/a.pdf`; move the JSON up a level and it becomes `reviews/pdfs/a.pdf`). This only works in **Electron**, where real filesystem paths exist: the platform methods `pickProjectLocation` / `pickPdfs` / `relativePdfPaths` (see below) compute it via a `paths:relative` IPC (`path.relative(dirname(json), pdf)`, POSIX-separated). In the **browser** the File System Access API exposes no paths, so a picked PDF is stored as its bare file name and the user places it next to the JSON or edits the relative path by hand — the papers editor says so. A row added by `importReferences` with no PDF yet (`pdf: ''`) has no path to rederive either way, and is left alone until the reviewer attaches one.
+
+### Reference-file parsing (`src/model/references.ts`)
+
+`parseReferences(text, filename)` turns a BibTeX/RIS/CSL-JSON export from a reference manager (Zotero, Mendeley, JabRef, EndNote) into `RefEntry[]` (`title`, `authors`, `doi?`, `year?`, `pdfHint?`). The format is picked from the file extension, content-sniffed as a fallback (`@` → BibTeX, a `TY  -` line → RIS, leading `[`/`{` → CSL-JSON). It is a pure, defensive parser — a malformed entry is skipped rather than failing the whole file, and `parseReferences` itself never throws.
+
+**LaTeX escapes.** BibTeX (and RIS, when it originated from a `.bib` round-tripped through a converter) routinely spells non-ASCII letters as LaTeX escapes rather than UTF-8 — an accent command on a base letter (`\"o`, `\'e`, `\c{c}`) or a handful of standalone letters that aren't "letter + accent" at all (`\ss`, `\o`, `\ae`, `\i`, ...). `unescapeLatex` resolves both via lookup tables (`LATEX_ACCENTS`, `LATEX_LETTERS`) rather than a chain of per-letter replacements, and handles all three shapes a command can appear in — bare (`\"o`), its own braced argument (`\"{o}`), or wrapped in an extra capitalization-protecting brace pair (`{\"o}`) — as one case: it only ever matches backslash-led sequences, so surrounding braces are inert to it either way. This is why `cleanBibValue` runs it *before* stripping braces — `{\"o}`'s braces need to still be there for the bare-letter branch to see past them, and are gone by the time the generic `{}` strip (still needed for plain capitalization protection like `{DNA}`) runs afterward. A bare control word also consumes the single space that terminates it — `S\o ren` is "Søren", because TeX ends a control word at that space and does not treat it as text; getting this wrong mangles most Nordic names. That is safe only because the author list is split on " and " *before* any unescaping (`parseBibEntry`), which is the order BibTeX itself works in: the separator belongs to the field, not to any one name. Unescape first and a name-final control word (`Hans Wei\ss and Sven`) would swallow the separator's space and glue the two names together. An unrecognized escape degrades gracefully: the backslash is dropped and the rest is left as-is, never a crash or a stray backslash. This unescaping does **not** apply to the BibTeX `file` field or RIS `L1`/`UR` (`cleanBibPathSegment`, kept deliberately narrower than `cleanBibValue`) — a Windows path like `C:\Users\name\file.pdf` is mostly backslashes, and the graceful-degradation fallback would otherwise mangle it. CSL-JSON is real JSON, already UTF-8, so none of this runs there.
+
+**Merged author names.** Some exports lose the ` and ` separator between BibTeX authors entirely (`"Jan KeimAngelika Kaplan"`) or partially (`"Jan Keimand Angelika Kaplan"`, `"Jan Keim andAngelika Kaplan"`). `splitAuthorList` repairs the unambiguous half-loss (`andX` with no space and a capital right after — never legitimate text) unconditionally, then `repairMergedAuthorNames` looks for a lowercase→uppercase seam either inside a bare "and"-suffixed token or inside a single fused token, and only commits to a split when both halves come out as plausible multi-token "First Last" names. This is a deliberately conservative heuristic — a wrong split silently corrupts a real name, which is worse than leaving two names glued together — so a `Mc`/`Mac`/`De`/`Di`/`La`/`Van`/`Du` prefix allowlist protects `McDonald`-style surnames, an apostrophe or hyphen at the capital (`O'Brien`, `Smith-Jones`) is never even seen as a seam (the check requires direct lowercase→uppercase adjacency), and the both-sides-multi-token requirement is what keeps genuine names ending in "and" (`Roland`, `Armand`, `Ferdinand`) from being torn apart when nothing follows them worth calling a second name. RIS and CSL-JSON don't get this treatment: their authors are already structurally one-per-entry (`AU`/`A1` lines, `author[]` array), so the separator-loss problem this heuristic exists for cannot occur there.
 
 ### PdfViewer
 
@@ -233,6 +269,91 @@ Uses `react-pdf`'s `Document` + `Page` components. The pdf.js worker is loaded f
 **In-PDF search.** A 🔍 button in the header (and `Ctrl/Cmd+F`) toggles a find bar below the header; opening it focuses the input so the user can type immediately (via a `searchOpen` effect, since the input isn't mounted on the open transition). `findMatches` walks the text nodes of each rendered text layer (`.react-pdf__Page__textContent`), concatenating them per layer so a query can span multiple spans, and returns DOM `Range`s. Matches are painted with the **CSS Custom Highlight API** (`CSS.highlights` + `::highlight(slr-pdf-search)` / `::highlight(slr-pdf-search-active)`) — this tints the transparent text-layer glyphs without mutating react-pdf's DOM, and degrades gracefully where the API is unavailable. The active match is centered in the scroll container; Enter / Shift+Enter (and the ‹ › buttons) cycle matches. Crucially, the `<Page>` elements are **memoized** (`useMemo` on `[numPages, renderWidth, onTextLayerRendered]`) with a stable `onRenderTextLayerSuccess` callback, so typing in the search box reuses the same element references and React skips re-rendering the pages — otherwise every keystroke would tear down and re-render the text layers (a "TextLayer task cancelled" flood) and matches would never resolve.
 
 PDF source resolution is async: `getPlatform().getPdfSource(paper.pdf, saveHandle)` returns a `{ url, revoke? }`. The effect cleans up (revokes blob URLs) on paper/handle change or unmount.
+
+## Multiple reviewers & Consolidation
+
+An SLR is normally annotated by ≥2 reviewers **independently**, then reconciled into one final
+answer. `config.reviewers` (2–10) turns this on for a project; see `data-model.md` for the file
+format and `Paper.reviews` shape. This section covers the store/UI wiring.
+
+**`currentTree(project, currentReviewer, paper, create?)`** (`src/state/store.ts`) is the single
+routing decision every mutating action and every reader goes through: single-reviewer →
+`paper.annotations` (unchanged from before this feature); Consolidation → `paper.annotations`
+(the tree that ships); a numbered reviewer → `paper.reviews[N]`; nobody picked yet on a
+multi-reviewer project → `null`. `create` (default `false`) controls whether a numbered
+reviewer's missing tree is lazily initialised and normalized in place (only safe inside an immer
+`set()` producer — the mutating store actions pass `true`) or a fresh throwaway default is
+returned for display/validation without touching the project (selectors and read-only
+computations pass nothing). `setFieldValue`, `addInstance`, `removeInstance`, and
+`applyAiSuggestions` all resolve their target tree this way before doing anything else, and bail
+out — no write, no undo entry — if a multi-reviewer project has no reviewer selected yet.
+
+**`currentReviewer`** is a *view* selection, not project data: switching it is not an undo step
+and does not set `dirty`. It defaults to `null` (unselected) whenever a multi-reviewer project is
+opened — never silently to Reviewer 1, since an unattributed edit is worse than a prompt — unless
+a previous selection for *this* project was persisted. Persistence is per project, keyed by the
+save handle's path (`slr.currentReviewer.<path>` via `safeGet`/`safeSet`/`safeRemove` in
+`src/state/settings.ts`); a project with no stable path (server mode, or a browser download-only
+save) simply doesn't persist a selection. It resets to `null` on `closeProject`/`loadFromText`,
+same as `validation`/`aiMarks`.
+
+**Toolbar** (`src/components/Toolbar.tsx`) renders a reviewer switch — buttons for Reviewer
+1..N plus a visually distinct Consolidation pill — only when the open project is multi-reviewer;
+hidden entirely otherwise. The active seat is highlighted; an unselected state gets a warning
+border and a "Pick a reviewer:" prompt. **Validate** is additionally disabled until a reviewer is
+picked (see "Validation" above). Note this shares the toolbar with the hidden AI-unlock click
+gesture on the app title — the two are unrelated and don't interact.
+
+The switch sits in a dedicated center track of the toolbar (`.toolbar-left` / `.toolbar-center` /
+`.toolbar-right` in `index.css`, a 3-column grid with `1fr auto 1fr`) so it's centered on the
+toolbar itself rather than merely between its flanking groups — a plain `margin: auto` would drift
+as the project title (`.toolbar-status`, on the right) changes length. The two outer tracks are
+bare `1fr` (not `minmax(0, 1fr)`), so each floors at its own min-content width and can never be
+squeezed into overlapping the center; only `.toolbar-right` is allowed to shrink further, because
+`.project-name` beneath it already truncates with an ellipsis. Under real space pressure the row
+simply asks for more width than the window has (or the title truncates harder), never overlapping
+text.
+
+Above `REVIEWER_DROPDOWN_THRESHOLD` (5) reviewers, the pill row would crowd the toolbar, so the
+same choice renders as a `Dropdown` (reusing `src/components/Dropdown.tsx`, extended with an
+optional `className` for the warning/Consolidation styling hooks) instead of one button per
+reviewer. The closed trigger always names the active seat ("Reviewer 3", "Consolidation", or
+"Pick a reviewer" while unselected) rather than a bare caret — the whole point of the switch is
+that the active seat reads at a glance without opening anything. The open menu marks the current
+selection with a checkmark and keeps Consolidation visually distinct (its own label styling,
+matching the pill form's colors) rather than listing it as "reviewer N+1". At 5 or fewer reviewers
+the pill row is unchanged.
+
+**AnnotationPanel** withholds the annotation form (showing a prompt instead) whenever a
+multi-reviewer project has no reviewer selected, and otherwise renders the tree `currentTree()`
+routes to for the active reviewer — falling back to a schema-shaped empty tree (not creating
+anything) when that reviewer hasn't written on this paper yet. A small badge next to the paper
+title echoes which seat is active, redundant with the toolbar switch on purpose: this is the one
+piece of state that must never be ambiguous, since it decides which tree every edit lands in.
+
+**Consolidation compare popup.** When `currentReviewer === 'consolidation'`, `Field.tsx` shows an
+extra ⇄ button next to the existing ⧉ grab-from-PDF button (and, for a boolean field, next to the
+checkbox) that opens `ConsolidationDialog` for that exact field path. The dialog lists every
+reviewer's raw value for the path (via the same `peekValue`/`fieldPath` machinery `store.ts`
+already uses, and `resolvePath` from `src/llm/paths.ts` to resolve the `ResolvedDef` for display),
+including reviewers who left it empty, and flags whether the answered reviewers agree. Clicking a
+row calls the ordinary `setFieldValue` — Consolidation *is* the active reviewer while the dialog
+is open, so that write already lands in `paper.annotations` via `currentTree()`'s routing; nothing
+dialog-specific exists on the store side beyond `consolidationTarget`/`openConsolidation`/
+`closeConsolidation`. Closing without picking changes nothing. Follows the same modal pattern as
+`ValidationDialog` (`.modal-overlay` → `.modal` → `.modal-head` + `.modal-body`, Escape-to-close,
+backdrop click).
+
+**AI marks and AI-assisted annotation** are reviewer-scoped too — see "AI marks" below and
+`unansweredFields`'s call site in `aiStore.ts`'s `openDialog()`, which now proposes values for the
+*active reviewer's* empty fields via `currentTree()`, not unconditionally `paper.annotations`.
+
+`PaperList` follows the same rule on both of its reads: the "annotated" dot and the annotation
+search mode each go through `currentTree()`, so as Reviewer 2 the sidebar tracks *your* progress and
+answers "which papers did *I* record this in" — the same tree the form and validation show. When the
+project is multi-reviewer and nobody has picked a seat yet, `currentTree()` returns null and both
+degrade to "nothing annotated / nothing to match" rather than falling back to the consolidated tree,
+which would attribute someone else's work to the unselected reviewer.
 
 ## AI-assisted annotation (`src/llm`)
 
@@ -330,6 +451,8 @@ Two properties make the marks safe:
 
 The key is `` `${paperId}::${formatPath([...path, { name, index }])}` `` — paper-scoped because every paper shares the same paths, and canonical (`src/llm/paths.ts`) so a mark set from a model suggestion and one looked up by the UI meet on the same string. Index 0 stays implicit, which is what keeps `Findings[1]/Claim` a different field from `Findings/Claim`.
 
+On a multi-reviewer project, the key also folds in the active reviewer (`` `${paperId}::${reviewer}::${canonicalPath}` ``, via `aiMarkKey`'s third argument) — otherwise Reviewer 1 running the AI would leave marks that appear to belong to Reviewer 2's identical field paths. A single-reviewer project's keys are exactly the two-part form above (the reviewer argument defaults to `null`, which reproduces it), so nothing about single-reviewer behavior changes.
+
 ### AI usage disclosure (`Paper.aiUsage`)
 
 Deliberately the opposite design from AI marks: where a mark is session-only and never reaches the
@@ -372,6 +495,8 @@ themself, later) can see that, and how, AI was used on a paper.
   - `project:setDir` — sets `projectDir` from the project file's directory
   - `project:pickSavePath` — `dialog.showSaveDialog` to choose where a project JSON should live; **writes nothing** (the project editor picks a location before there is a file)
   - `pdf:pick` — `dialog.showOpenDialog` with `multiSelections` to add PDFs; returns absolute paths
+  - `pdf:pickFolder` — `dialog.showOpenDialog` with `properties: ['openDirectory']`, then a recursive `readdir` walk collecting every `.pdf` (a directory that can't be read is skipped, not fatal); returns absolute paths
+  - `reference:pick` — `dialog.showOpenDialog` filtered to `.bib`/`.ris`/`.json`; returns `{ text, name }` for `src/model/references.ts` to parse, or null if cancelled
   - `pdf:read` — raw bytes of a PDF by absolute path, so the editor can read its title/authors. Deliberately *not* confined to the project directory (unlike `slr-file://`): the user may add PDFs from anywhere and picked them through a native dialog.
   - `paths:relative` — `path.relative(dirname(fromFile), to)` for each target, POSIX-separated. This is what makes a paper's `pdf` relative to the JSON, and what re-derives the paths when the JSON moves.
   - `app:setDirty` — the renderer reports its unsaved-changes state (drives the quit dialog)
@@ -389,7 +514,7 @@ themself, later) can see that, and how, AI was used on a paper.
 
 - **`useKeybindings`** (`src/hooks/useKeybindings.ts`): Global keyboard shortcuts registered on `window.keydown`. Handles open (Ctrl/Cmd+O), save (Ctrl/Cmd+S), save-as (Ctrl/Cmd+Shift+S), paper navigation (Alt+↓/↑, `[`/`]`), zoom/font (Ctrl/Cmd + `+/=/-`/`0` → PDF zoom; add Shift → app font size), and help (F1). Paper navigation skips when typing in a field (unless Alt is held). Zoom/font detection matches `e.key` and `e.code` to handle numpad and international layouts; reset is detected by the digit-0 `e.code` (Shift-independent) to avoid the German Shift+0 → `=` clash. Copy/cut/paste/undo are left to the browser/Electron Edit menu.
 
-- **`useDirtyGuard`** (`src/hooks/useDirtyGuard.ts`): **Browser only.** Registers a `beforeunload` listener that calls `e.preventDefault()` when `dirty` is true, triggering the browser's "unsaved changes" confirmation. It is skipped under Electron (`isElectron()`), because a `beforeunload` that returns a value there silently cancels the quit with no dialog — Electron handles unsaved changes via a native dialog in the main process instead (see `useElectronCloseGuard` and the quit flow below).
+- **`useDirtyGuard`** (`src/hooks/useDirtyGuard.ts`): **Browser only.** Registers a `beforeunload` listener that calls `e.preventDefault()` when either the project *or* the editor's draft is dirty, triggering the browser's "unsaved changes" confirmation. Both, for the same reason `useElectronCloseGuard`'s `isDirty()` checks both: an unsaved schema draft is no less lost on a tab close than an unsaved annotation, and while the editor is open it is the only thing on screen. It is skipped under Electron (`isElectron()`), because a `beforeunload` that returns a value there silently cancels the quit with no dialog — Electron handles unsaved changes via a native dialog in the main process instead (see `useElectronCloseGuard` and the quit flow below).
 
 - **`useElectronCloseGuard`** (`src/hooks/useElectronCloseGuard.ts`): **Electron only.** Wires the renderer to the main process for a clean quit and for the Edit menu: it pushes the current `dirty` state to main (`slr.setDirty`), runs a save when main asks after the user picks "Save" in the native close dialog (`slr.onRequestSave` → `save()` → `slr.saveComplete(ok)`), and routes the Edit-menu Undo/Redo (`slr.onUndo` / `slr.onRedo`) to the store's `undo()` / `redo()`.
 
@@ -425,3 +550,4 @@ App appearance is controlled by a settings module that persists to `localStorage
 - **Adding a new keyboard shortcut**: Add to `useKeybindings.ts`. Check `isEditable()` if it should be ignored inside input fields.
 - **Changing the Electron IPC surface**: Update `preload.ts` (the `SlrBridge` interface), `electron/main.ts` (IPC handler), and `src/platform/electron.ts` (adapter method). All three must stay in sync.
 - **Adding a new settings/appearance option**: Add to `src/state/settings.ts` (load/apply functions), add state + actions to the store, add UI controls to `Toolbar.tsx`, and add keybindings if needed.
+- **Touching anything that reads or writes the current paper's annotation data**: route it through `currentTree()` (`src/state/store.ts`) rather than `paper.annotations` directly, or it will silently ignore reviewer selection on a multi-reviewer project. Grep for `.annotations` across `src/` and check each hit against "should this see the active reviewer's tree or always the consolidated one". The direct reads that remain outside `src/model/` are deliberate: `currentTree()`'s own body; `ConsolidationDialog`, which reads the consolidated tree *on purpose* (it is showing you what the final answer currently is); `editorStore`, which edits the file's papers and has no reviewer concept; and null-project fallbacks.
