@@ -85,6 +85,8 @@ npm run test:watch  # vitest in watch mode
 
 Tests live in `src/**/*.test.{ts,tsx}`. `src/model/model.test.ts` covers the model layer, `src/state/store.test.ts` covers the store's undo/redo history (field-edit coalescing, add/remove undo, redo-stack clearing), and `src/state/editorStore.test.ts` covers the project editor (schema ⇄ on-disk conversion and round-trip, drag-and-drop tree moves incl. the self/descendant guard, draft validation, and that `buildProjectJson` produces a file the real `loadProject` accepts with annotations preserved) — split into sibling files for the platform-stubbed flows (`editorStore.pdfs.test.ts` for `addPdfs`/`addPdfFolder` deduplication, `editorStore.import.test.ts` for `importReferences` matching/merging and the "just added" marks, `editorStore.history.test.ts` for undo/redo). `src/model/references.test.ts` pins the BibTeX/RIS/CSL-JSON parser adversarially (nested braces, missing fields, CRLF, a BOM, garbage input, an entry with no title) — every case must resolve to *some* array, never a thrown error. Vitest is configured with jsdom environment and global test APIs (describe/it/expect available without import, though the test files import them explicitly).
 
+**A few tests deliberately run against the real PDFs in `samples/pdfs/`** rather than hand-built inputs: `src/model/pdfText.test.ts`, the `extractPdfMeta against real PDFs` block in `src/model/pdfMeta.test.ts`, and `src/state/editorStore.realPdf.test.ts`. They exist because a hand-built fixture can only encode what its author *believes* pdf.js emits, and that belief has been wrong in a way no unit test could catch: the abstract heuristic's synthetic tests all passed while it extracted nothing whatsoever from a real two-column paper (see the architecture page's Screening section). They need the pdf.js worker pointed at its on-disk file first — jsdom resolves the module URL to `http:`, which pdf.js's Node fallback cannot import — which is what the identical preamble at the top of each of those files is for.
+
 Test coverage:
 - Schema resolution: defaults, ids, duplicate names, max < min, repeatable detection
 - Annotation tree init: min instances, default values, nested structure
@@ -148,6 +150,11 @@ These pages are mirrored to the repository's [GitHub wiki](https://github.com/Gr
 | `.github/workflows/wiki-import.yml` | `gollum` (a wiki page is created/edited, in the browser or by pushing to `SaiLoR.wiki.git`) | Copies the wiki's pages back into `openwiki/` and commits to `main` |
 
 `openwiki/` is the **source of truth**: publishing is a *replace*, not a merge, so a page deleted from the folder disappears from the wiki. Only `*.md` files are pages — `.last-update.json` is state for the OpenWiki generator and is never published, and never clobbered by an import.
+
+**Open Knowledge Format.** OpenWiki writes these pages in Google's [Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md), which adds two things on top of the plain markdown these pages otherwise are:
+
+- A `---`-delimited YAML frontmatter block (`type`, and optionally `title`/`description`/`tags`/`timestamp`) at the top of most pages. GitHub's wiki renderer (gollum) has no concept of frontmatter — left in place it would render as literal text at the top of every page — so `wiki-publish.yml` strips it before mirroring, and `check-wiki-links.js` strips it before scanning for headings and links, so a frontmatter line is never mistaken for either. Frontmatter does not round-trip through a wiki edit: a page a human edits on the wiki has none by the time `wiki-import.yml` copies it back into `openwiki/`, and the next `openwiki --update` run regenerates it fresh anyway.
+- Two reserved filenames. `index.md` is OKF's own directory listing, meant for progressive disclosure by an agent reading the `openwiki/` folder directly rather than by a wiki visitor — it is treated like `.last-update.json` above, generator bookkeeping that is never published, since `Home.md` + `_Sidebar.md` already are the curated equivalent for that second audience and a second, unlinked "index" page would only be redundant clutter (note this is unrelated to the `wiki-sync:auto-home` fallback below, which *synthesizes into `Home.md` itself*, never into a file called `index.md`). `log.md` is OKF's chronological changelog of documentation updates; it has no such overlap with an existing page and is published like any ordinary one — meaning it needs a `_Sidebar.md` entry the same as any other new page, and `check-wiki-links.js` will fail the build with "the page would be orphaned" until it gets one.
 
 **Landing page and navigation.** Two files are wiki chrome rather than ordinary documentation, and both live in `openwiki/` like any other page:
 
@@ -227,6 +234,8 @@ Distribute the `release/` installers produced by `electron-builder`. The desktop
 | `Alt + ↑` or `[` | Previous paper |
 | `F1` | Open help dialog |
 | `Ctrl/Cmd + C/V/X` | Native copy/paste/cut (browser or Electron Edit menu) |
+| `I` / `E` / `U` | Screening only: include / exclude / un-decide the current paper |
+| `1`–`9` | Screening only: exclude with the Nth configured reason |
 
 Note: plain `Ctrl/Cmd +/-/0` zooms the **PDF paper**; adding **Shift** scales the **app font**. (On a US keyboard "+" is `Shift+=`, so PDF zoom-in is `Ctrl+=`; on layouts with a dedicated `+` key it maps to `Ctrl++` directly.)
 
