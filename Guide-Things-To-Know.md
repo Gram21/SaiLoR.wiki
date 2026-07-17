@@ -25,7 +25,7 @@ want to record something SaiLoR doesn't have a field for, two places are actuall
 
 - **The review protocol** (research questions, search strings, databases, search date, notes) has a
   real, dedicated home: the project editor's *Review protocol* section, saved as a top-level
-  `protocol` key. See [Setting up a project](project-editor.md#the-review-protocol).
+  `protocol` key. See [Setting up a project](Guide-Project-Editor#the-review-protocol).
 - **Any other top-level key** (not nested under `config`) survives untouched. `{"version": 1,
   "myLabNotes": "…", "config": {...}, "papers": [...]}` keeps `myLabNotes` forever, exactly as
   written, because top-level keys the app doesn't recognize are preserved verbatim — only `config`'s
@@ -46,7 +46,7 @@ Two ways people actually handle this:
 - **Take turns.** Whoever's turn it is has the file; pass it along (email, shared drive, whatever)
   when you're done.
 - **Use git.** Each person works on their own clone; SaiLoR's git support merges different reviewers'
-  answers field by field instead of overwriting. See [Git support](git.md).
+  answers field by field instead of overwriting. See [Git support](Guide-Git).
 
 ## PDF paths are relative to the JSON file
 
@@ -70,7 +70,7 @@ When you're using git, SaiLoR records your git identity (name/email) the first t
 and warns you if you try to take a seat someone else already claimed. That protection only exists
 when git is available and the seat has actually been claimed once with it on — agree out of band (a
 message, a spreadsheet, whatever) who is Reviewer 1 and who is Reviewer 2 regardless. See
-[Reviewer-seat identity](multi-reviewer.md#reviewer-seat-identity).
+[Reviewer-seat identity](Guide-Multi-Reviewer#reviewer-seat-identity).
 
 ## Renaming or removing a schema field drops its answers
 
@@ -81,7 +81,7 @@ annotating, where you can; if you must rename one later, do it while nobody has 
 
 (Screening's exclusion reasons are the one place this *is* handled automatically: renaming a reason
 that's already in use prompts SaiLoR to offer moving existing decisions to the new name. See
-[Screening](screening.md#renaming-a-reason).)
+[Screening](Guide-Screening#renaming-a-reason).)
 
 ## Discard in the git commit review is real the moment you press the button
 
@@ -91,7 +91,7 @@ it as part of committing everything else) or **Discard all** (which discards it 
 nothing committed). Once you press either of those, the discarded value is reverted on disk right
 then. It isn't a soft "hide this from the diff" — it's a real revert, confirmed with a dialog telling
 you how many changes are about to be thrown away. See
-[Field-level commit review](git.md#field-level-commit-review).
+[Field-level commit review](Guide-Git#field-level-commit-review).
 
 ## A smaller one: a Yes/No field can never be reported as missing
 
@@ -99,4 +99,4 @@ An unticked checkbox is a real answer ("no"), not an absence of one — SaiLoR h
 "deliberately unchecked" apart from "never looked at". That's why the schema editor doesn't offer a
 *Required* option on Yes/No fields at all: it would look like a setting that does something, and it
 never could. If you need a genuine third state ("not stated in the paper"), use a Text field with
-fixed options instead of a checkbox — see [Setting up a project](project-editor.md#building-the-schema).
+fixed options instead of a checkbox — see [Setting up a project](Guide-Project-Editor#building-the-schema).

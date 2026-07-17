@@ -12,5 +12,5 @@ the folder is the source of truth. See [Operations → Wiki sync](operations#wik
 SaiLoR is free software under the
 [GNU General Public License v3.0](https://github.com/Gram21/SaiLoR/blob/main/LICENSE).
 <!-- wiki-sync:user-guide-footer:start -->
-· [User Guide](user-guide/README)
+· [User Guide](User-Guide)
 <!-- wiki-sync:user-guide-footer:end -->

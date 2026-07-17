@@ -17,9 +17,9 @@ middle, and the **annotation form** on the right, built from the project's schem
   re-derives every PDF reference so they keep resolving from there.
 
 If the project is set up for **screening** instead of full annotation, this pane shows a title/abstract
-record and an Include/Exclude choice instead — see [Screening](screening.md). If it's set up for
+record and an Include/Exclude choice instead — see [Screening](Guide-Screening). If it's set up for
 **multiple reviewers**, you'll be asked which seat you are before you can annotate anything — see
-[Working with several reviewers](multi-reviewer.md).
+[Working with several reviewers](Guide-Multi-Reviewer).
 
 ## Finding a paper
 
@@ -68,7 +68,7 @@ fills in proportionally as fields are completed:
 This dot means something different depending on your seat: for a numbered reviewer it's your own
 progress; for **Consolidation** it's a simple done/not-done marker instead (whether every reviewer has
 recorded something for that paper yet); in a **screening** project it becomes the tri-state
-include/exclude/undecided marker described in [Screening](screening.md).
+include/exclude/undecided marker described in [Screening](Guide-Screening).
 
 ## Validating
 
@@ -84,7 +84,7 @@ separately under *Not annotated yet* rather than reported field by field — an 
 otherwise fail every required field at once and bury the problems that are actually worth looking at.
 
 Note the reminder at the top of the dialog: a *Yes/No* field is never reported as missing, even if
-it's marked required — see [Things to know](things-to-know.md#a-smaller-one-a-yesno-field-can-never-be-reported-as-missing).
+it's marked required — see [Things to know](Guide-Things-To-Know#a-smaller-one-a-yesno-field-can-never-be-reported-as-missing).
 
 ## Keyboard shortcuts
 

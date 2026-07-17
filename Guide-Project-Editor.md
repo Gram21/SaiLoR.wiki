@@ -15,7 +15,7 @@ Reach it from the start screen (**New annotation JSON…** / **Edit annotation J
 
 The location is chosen up front and shown at the top; use **Change…** to move it later — this
 re-derives every PDF reference for the new location automatically (see
-[Things to know](things-to-know.md#pdf-paths-are-relative-to-the-json-file)).
+[Things to know](Guide-Things-To-Know#pdf-paths-are-relative-to-the-json-file)).
 
 ## Building the schema
 
@@ -30,7 +30,7 @@ Each row is one field or group:
 - **Fixed choices** — on a *Text* field, add options to turn it into a dropdown. With no options it
   stays free text.
 - **Required** — the reviewer must fill it in before Validate is satisfied. Not offered on *Yes/No*
-  fields; see [Things to know](things-to-know.md#a-smaller-one-a-yesno-field-can-never-be-reported-as-missing).
+  fields; see [Things to know](Guide-Things-To-Know#a-smaller-one-a-yesno-field-can-never-be-reported-as-missing).
 - **Drag a row's ⠿ handle** to reorder or nest it: drop near a row's top or bottom edge to place it
   before or after; drop in the middle of a row to nest it inside.
 
@@ -40,14 +40,14 @@ there's no built-in way to prevent the same option being picked twice in that li
 convention to watch for during review, not something the tool enforces for you.
 
 **Renaming or removing a field is destructive** — see
-[Things to know](things-to-know.md#renaming-or-removing-a-schema-field-drops-its-answers).
+[Things to know](Guide-Things-To-Know#renaming-or-removing-a-schema-field-drops-its-answers).
 
 ## Setting up several reviewers
 
 Turn on **Multiple independent reviewers** and give it a count (2–10) to have the project annotated
 independently by that many people — each sees only their own answers. On top of that number, the
 project always gets one extra **Consolidation** role. "2 reviewers" means two independent passes plus
-a consolidation pass. See [Working with several reviewers](multi-reviewer.md) for the full workflow.
+a consolidation pass. See [Working with several reviewers](Guide-Multi-Reviewer) for the full workflow.
 
 ## Screening instead of annotation
 
@@ -59,7 +59,7 @@ of exclusion reasons instead:
 </p>
 
 Reviewers press `1`–`9` to exclude with the corresponding reason in one key press, in the order shown
-here — put the common ones near the top. See [Screening](screening.md).
+here — put the common ones near the top. See [Screening](Guide-Screening).
 
 ## The review protocol
 
@@ -79,7 +79,7 @@ pre-registered SLR needs to report:
 
 Every field is optional, and it's saved as a real, dedicated `protocol` key in the project JSON — see
 why that matters in
-[Things to know](things-to-know.md#hand-editing-config-in-the-json-silently-deletes-your-changes).
+[Things to know](Guide-Things-To-Know#hand-editing-config-in-the-json-silently-deletes-your-changes).
 The section starts collapsed unless the project already has a protocol recorded, so an existing one is
 never hidden behind a disclosure you'd have to know to open.
 
@@ -94,7 +94,7 @@ where it came from:
 
 The source project's name, the date it was imported, and how many papers were carried over versus left
 behind. It's a durable record, not a setting — there's nothing to edit here, only to read. See
-[Screening](screening.md#starting-the-next-phase-from-a-screening-project).
+[Screening](Guide-Screening#starting-the-next-phase-from-a-screening-project).
 
 ## Adding papers
 

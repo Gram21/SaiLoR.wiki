@@ -38,7 +38,7 @@ Each row gets three choices:
   touched.
 - **Discard** — revert it back to the committed value. This only actually happens once you press
   **Commit** or **Discard all**, never the moment you click it — see
-  [Things to know](things-to-know.md#discard-in-the-git-commit-review-is-real-the-moment-you-press-the-button).
+  [Things to know](Guide-Things-To-Know#discard-in-the-git-commit-review-is-real-the-moment-you-press-the-button).
 
 **Use all / Ignore all / Discard all**, above the field list, apply one disposition to everything at
 once. If, after your choices, nothing is left marked *Use* — either because you ignored everything or
@@ -85,7 +85,7 @@ SaiLoR aborts the merge cleanly and tells you what to reconcile first:
 - **A conflict outside the project JSON** (a PDF, a `.gitignore`, anything else git couldn't merge on
   its own) — resolve it with git directly, then pull again.
 - **Two different people claiming the same reviewer seat**, with different git identities — see
-  [Reviewer-seat identity](multi-reviewer.md#reviewer-seat-identity).
+  [Reviewer-seat identity](Guide-Multi-Reviewer#reviewer-seat-identity).
 
 None of these leave anything half-done: the git merge itself is aborted, so the repository ends up
 exactly where it started.

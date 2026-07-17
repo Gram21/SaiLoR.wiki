@@ -11,7 +11,7 @@ PDFs. There is no account, no server, and no sync.
 
 ## Before you start
 
-**Read [Things to know](things-to-know.md) first.** It's short, and it covers the handful of
+**Read [Things to know](Guide-Things-To-Know) first.** It's short, and it covers the handful of
 mistakes that are easy to make once and expensive to make twice — including one about hand-editing
 the project JSON that will silently eat your changes if you don't know about it.
 
@@ -19,12 +19,12 @@ the project JSON that will silently eat your changes if you don't know about it.
 
 | Page | What's in it |
 | --- | --- |
-| [Things to know](things-to-know.md) | Warnings worth reading before you rely on this for real review data |
-| [Getting started](getting-started.md) | Opening a project, the three-pane layout, annotating, search, grabbing text from the PDF, validating |
-| [Screening](screening.md) | The fast include/exclude pass that usually comes before annotation, and starting the next phase from it |
-| [Working with several reviewers](multi-reviewer.md) | Independent reviewers, Consolidation, agreement statistics, disagreements, reviewer-seat identity |
-| [Setting up a project](project-editor.md) | Building the annotation schema, adding papers, importing references, duplicate detection, the review protocol |
-| [Git support](git.md) | Cloning, committing field by field, pulling, and resolving merge conflicts (desktop app only) |
+| [Things to know](Guide-Things-To-Know) | Warnings worth reading before you rely on this for real review data |
+| [Getting started](Guide-Getting-Started) | Opening a project, the three-pane layout, annotating, search, grabbing text from the PDF, validating |
+| [Screening](Guide-Screening) | The fast include/exclude pass that usually comes before annotation, and starting the next phase from it |
+| [Working with several reviewers](Guide-Multi-Reviewer) | Independent reviewers, Consolidation, agreement statistics, disagreements, reviewer-seat identity |
+| [Setting up a project](Guide-Project-Editor) | Building the annotation schema, adding papers, importing references, duplicate detection, the review protocol |
+| [Git support](Guide-Git) | Cloning, committing field by field, pulling, and resolving merge conflicts (desktop app only) |
 
 ## Quick start
 
@@ -45,11 +45,11 @@ From the start screen:
 
 - **Open project…** — somebody handed you a project JSON file. Open it and start.
 - **New annotation JSON…** — you're setting up a new review from scratch. See
-  [Setting up a project](project-editor.md).
+  [Setting up a project](Guide-Project-Editor).
 - **Edit annotation JSON…** — change an existing project's schema or paper list. Existing answers are
   preserved.
 - **New from screening…** — build the next phase (annotation, or a second screening pass) from a
-  finished screening project. See [Screening](screening.md).
+  finished screening project. See [Screening](Guide-Screening).
 
 ## Desktop vs. browser
 
@@ -57,7 +57,7 @@ SaiLoR runs two ways, from the same code: a desktop app (Electron) and a static 
 everything in this guide works identically in both. The two exceptions:
 
 - **Git support** needs your own local `git` installation, which only the desktop app can reach — see
-  [Git support](git.md).
+  [Git support](Guide-Git).
 - **Picking a folder of PDFs, or a reference file**, uses your OS's native file picker in the desktop
   app; the browser build uses the File System Access API (Chromium-based browsers) or a plain upload,
   depending on what your browser supports.

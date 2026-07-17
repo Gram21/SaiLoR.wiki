@@ -2,7 +2,7 @@
 
 An SLR is normally annotated by two or more people **independently**, then reconciled — that's what
 makes agreement between them mean something. Set up a project for multiple reviewers (see
-[Setting up a project](project-editor.md#setting-up-several-reviewers)) and SaiLoR handles the rest.
+[Setting up a project](Guide-Project-Editor#setting-up-several-reviewers)) and SaiLoR handles the rest.
 
 ## Picking a seat
 
@@ -85,7 +85,7 @@ already partly consolidated is left alone.
 ## Reviewer-seat identity
 
 The seat you pick (see above) is remembered **on your own machine**, keyed to that project file. If
-you're using [Git support](git.md), the first time you claim a seat SaiLoR also records your git
+you're using [Git support](Guide-Git), the first time you claim a seat SaiLoR also records your git
 identity (name/email) *inside the project file itself* — this is what closes a real hazard: two
 different people, on two different clones, both picking "Reviewer 1" would otherwise merge into one
 chimeric answer tree with no warning at all the next time the file is pulled together.
@@ -99,5 +99,5 @@ can proceed:
   try.
 
 This protection only exists once git is available and a seat has actually been claimed with it on —
-see [Things to know](things-to-know.md#two-people-must-not-pick-the-same-reviewer-seat)
+see [Things to know](Guide-Things-To-Know#two-people-must-not-pick-the-same-reviewer-seat)
 for what to do otherwise.

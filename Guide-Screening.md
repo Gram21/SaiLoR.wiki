@@ -57,7 +57,7 @@ result), since the two can genuinely differ before everyone has finished.
 ## Several reviewers
 
 Screening reuses the same reviewer/Consolidation machinery the rest of the app uses (see
-[Working with several reviewers](multi-reviewer.md)): two or more reviewers screen independently, and
+[Working with several reviewers](Guide-Multi-Reviewer)): two or more reviewers screen independently, and
 Consolidation reconciles them into the final decision. Where every reviewer decided the same way,
 Consolidation's **Adopt all unanimous** takes all of those decisions at once, and **⚖ Agreement**
 reports Cohen's/Fleiss' κ over the include/exclude decision specifically — the statistic a screening
@@ -89,4 +89,4 @@ You choose the target:
 The new project's location defaults to right next to the screening JSON, so every paper's relative PDF
 path keeps resolving unchanged. Its project editor also shows an **Imported from** note recording
 which screening project it came from, when, and how many papers were carried over versus left behind
-— see [Setting up a project](project-editor.md#provenance).
+— see [Setting up a project](Guide-Project-Editor#provenance).
