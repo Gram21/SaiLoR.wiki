@@ -77,7 +77,49 @@ Has three tiers of capability:
 
 This used to only run for an FSAPI handle — every other local-open path (Firefox/Safari, or Chromium without the FSAPI grant) fell straight through to a `fetch` against the *app's own* page URL, which obviously never contains the reviewer's PDFs. That fetch didn't even fail cleanly: on a dev server or any SPA-style static host it 200s with `index.html` instead of 404ing, so the failure surfaced three layers away as pdf.js's opaque `InvalidPDFException: Invalid PDF structure` — indistinguishable from an actually-corrupt file. The byte-level check described below catches that case when it's genuinely a server-mode misconfiguration; this local-resolution fix is what stops it from happening at all for the (very common) case of a reviewer just opening their own project file.
 
-When the File System Access API is available, the `BrowserAdapter` also persists handles in IndexedDB (`src/platform/idb.ts`) so they survive page reloads. `openProject()` and `saveProject()` (via the FSAPI Save As flow) call `rememberHandle()` which stores the handle under a `recent:<name>` key and pushes an entry to `slr.recents.browser`. `openRecent(id)` retrieves the handle from IndexedDB, re-requests read permission (via `ensureReadPermission`), and re-reads the file. If the handle is missing or permission is denied, the entry is pruned from recents.
+Every promise in `src/platform/idb.ts` settles on **abort and blocked**, not just complete/error. A
+transaction can abort with no request having failed — site data cleared, a devtools
+`deleteDatabase`, origin eviction under storage pressure — and that fires `onabort` alone, so a
+promise waiting only on `oncomplete`/`onerror` never settled and its `finally` never ran. That is not
+an abstract leak: `openProject` awaits `rememberHandle` inline, so the picker returned a file and the
+app simply never showed it — no error, no timeout, `busy` stuck on forever, and the caller's own
+try/catch powerless because there was no rejection to catch. `tx.error` is null until a transaction
+aborts, so the error paths carry an explicit fallback rather than rejecting with `null`, and an open
+that was reported blocked but later succeeds closes the connection it can no longer hand back.
+
+**Recents identify a file, not a file name.** Two reviews both saved as
+`review.json` used to collapse into one recents entry *and* one IndexedDB key,
+so the second open overwrote the first's handle and the surviving entry opened
+the wrong project. Electron sidesteps this with the absolute path; the File
+System Access API exposes none, so `rememberHandle` mints an opaque id — after
+asking the existing entries, via the API's own `isSameEntry`, whether they
+already hold this file, so that reopening one reuses its entry instead of piling
+up duplicates. Entries written before this keep their name-based ids and are
+adopted rather than duplicated.
+
+**Write permission is requested at open time**, not at save time.
+`createWritable()` needs `readwrite`, and a handle restored from IndexedDB is
+back at `prompt` after a reload — but requesting permission needs transient user
+activation, and by the time a save has serialized the project the click that
+started it may no longer count. `openRecent` therefore asks for `readwrite`
+instead of `read`: one prompt, at the moment the reviewer expects one, on the
+reasoning that opening a project in an editor implies intent to save it.
+`writeFsApi` keeps a check as a fallback. Worth knowing when reading this: the
+failure it guards against was reasoned from the API contract, then **partly
+verified** against a real Chromium File System Access implementation:
+`queryPermission`/`requestPermission` exist on handles, `queryPermission` with
+`readwrite` short-circuits when access is already granted (measured:
+`requestPermission` called zero times), a handle survives an IndexedDB
+structured-clone round trip and still answers `isSameEntry`, and `createWritable`
+round-trips content. Still unverified is whether a *picker-derived* handle
+restored after a page reload prompts on `createWritable()` by itself — that
+needs a native file dialog and a human permission decision no automation can
+drive. `ensurePermission` also returns `true` when a handle exposes no
+permission API at all (optional chaining yields `undefined`, which is not
+`'granted'`), so a browser that implements handles without the permission
+methods can still save rather than being blocked outright.
+
+When the File System Access API is available, the `BrowserAdapter` also persists handles in IndexedDB (`src/platform/idb.ts`) so they survive page reloads. `openProject()` and `saveProject()` (via the FSAPI Save As flow) call `rememberHandle()` which stores the handle under a `recent:<id>` key (opaque id, not file name — see above) and pushes an entry to `slr.recents.browser`. `openRecent(id)` retrieves the handle from IndexedDB, re-requests `readwrite` permission (via `ensureWritePermission`), and re-reads the file. If the handle is missing the entry is kept and marked unavailable; if permission is denied the entry is also kept (so the user can retry) and the error is thrown.
 
 **Opening any new project — local or server-mode — clears whatever the *previous* project's PDFs resolved through**, via `clearLocalPdfGrants()` (drops `pdfDir`/`pdfFileMap`) alongside resetting `serverBase`, from all three project-load paths plus `setServerBase()` itself. Without this, switching from Project A (with a granted folder or a set server base) to Project B would silently keep resolving PDFs through A's leftover grant — at best a confusing "not found", at worst the *wrong* PDF's bytes for a path that happens to collide between the two projects.
 
@@ -229,6 +271,13 @@ When a newer release exists, the notice offers a **direct download of the instal
 
 `isNewerVersion` compares numeric components, not strings (`0.10.0` > `0.9.0`, which a string compare gets wrong), strips a leading `v`, and sorts a pre-release below its release (`1.0.0-beta` < `1.0.0`). It never claims an update from a version it cannot parse.
 
+Pre-release **tags** are compared the same way, by `comparePre`, following semver §11.4: dot-separated
+identifiers left to right, numeric ones compared as numbers and sorting below alphanumeric ones, and
+a longer tag beating its own prefix. Comparing the raw strings agreed with this exactly until the
+tenth pre-release and then inverted — `"rc.10" < "rc.2"` lexicographically — so a user on `rc.2` was
+never offered `rc.10`, and a user on `rc.10` was offered `rc.2` *as an update*, with a live download
+button. The project ships pre-release versions, so this was live rather than theoretical.
+
 The result — *including a `null`* — is cached in `localStorage` (`slr.updateCheck`) for 24 h, so a private repo or an offline launch doesn't re-request on every startup, and the 60-requests-per-hour unauthenticated rate limit is never a concern.
 
 ### PaperList search modes
@@ -280,6 +329,35 @@ Two ways out of the editor: **Save JSON** writes the file and stays put (so you 
 
 - **`src/state/editorStore.ts`** — a separate Zustand+immer store holding the draft. It deliberately works on the **raw JSON shape**, not the loaded `Project`: each paper's `annotations` object is carried through **verbatim** while the schema is edited, so editing the schema never prunes existing annotation data (it is normalized against the new schema the next time the project is opened for annotating). Key pieces: `EditorNode` (a schema node with a client-side `uid`, where `kind: 'group'` means "no `type`" — a name-only sub-tree), `EditorPaper` (which also keeps the PDF's absolute `sourcePath`), `toAnnotationDefs`/`fromAnnotationDefs` (conversion to/from the compact on-disk `AnnotationDef`), `moveNodeIn` (tree move that refuses to drop a node into itself or its own subtree), `buildProjectJson`, and `validateDraft` — which runs the *real* `projectSchema` + `resolveSchema` validators, so the editor cannot produce a file the loader would reject. On save it writes the JSON and hands it straight to the main store via `loadFromText`.
 - **`SchemaTreeEditor.tsx`** — recursive tree exposing the schema's full expressiveness: name, kind (Group / Text / Number / Yes-no), `min`, `max` (with an ∞ checkbox for `max: null` = unbounded repeats), description, enum `options` (string fields only), nesting, add/remove. Native HTML5 drag-and-drop reorders rows and builds nesting: the drop position comes from the pointer's Y within the target row — top 25% → `before`, bottom 25% → `after`, middle → `inside` (nest as a child).
+
+  **Renaming or removing a field warns first when papers still record answers under it.** Answers are
+  keyed by field name and nothing migrates them: `normalizeTree` builds its output by iterating the
+  schema's defs and drops any key the schema no longer has, so the next load quietly prunes an
+  orphaned answer and the next save makes that permanent. `countPapersUsingField`
+  (`src/model/fieldUsage.ts`) is the counterpart of `reasonUsage.ts` below, walking the consolidated
+  tree and every reviewer's own; an unticked boolean and a blank string are not answers, so neither
+  makes a rename look destructive when it is not.
+
+  It matches the field's **path** from the schema root, not its name anywhere in the tree. Matching
+  the bare name over-warned during the most ordinary editor sequence there is — add a field, type a
+  name another field already uses, change your mind, delete it — and a guard that cries wolf over a
+  node holding nothing is one people learn to click through, which disarms it exactly when it
+  matters. The check runs on `blur` (a committed rename), not per keystroke, and the `×` button
+  checks both the live name and any uncommitted one, because clicking a `<button>` does not move
+  focus on macOS/Chromium and the input's blur would otherwise never fire.
+
+  **Dragging carries the same guard**, since it is the same loss reached by a different gesture:
+  moving a field into or out of a group changes the path its answers live under. Only a change of
+  *parent* asks — reordering among siblings leaves the path alone, because answers are keyed by name
+  at each level and never by position, so warning there would be the crying-wolf failure again.
+  `nodePathNames` and `parentUidOf` (`src/state/editorStore.ts`) are what tell the two apart;
+  `parentUidOf` returns `null` for a root-level node and `undefined` for a uid that is not in the
+  tree, and the guard branches on that difference rather than treating an unknown node as safe.
+
+  One deliberate gap remains: a group renamed but not yet saved makes its children's paths miss the
+  old answers, so removing a child then asks nothing. That is intentional — renaming the group is
+  itself guarded, so reaching that state means the reviewer has already been told those answers will
+  be discarded and agreed.
 - **`PapersEditor.tsx`** — add PDFs one at a time, a whole folder at once, import a reference-manager export, or (outside a screening project) import from a screening project's results (four buttons next to each other in the header/empty state), edit each paper's id/title/authors/DOI/abstract and its `pdf` path, reorder by drag, remove.
 - **`ScreeningReasonsEditor.tsx`** — replaces `SchemaTreeEditor` in the editor body whenever `useEditorStore().screening` is set: an ordered, editable list of exclusion reasons (add / remove / reorder with plain ↑/↓ buttons rather than drag — the list is short enough that drag-and-drop's extra affordance isn't worth it), writing through `setScreeningReasons`. On blur after renaming a reason, the editor checks `countPapersUsingReason` (`src/screening/reasonUsage.ts`) across both consolidated and per-reviewer trees; if papers still record the old label, it offers to migrate those decisions to the new label (or warns when there is no new label to migrate to), so a rename never silently orphans a decision. See "Screening" below.
 - **`ProtocolEditor.tsx`** — a collapsible *Review protocol* section in the project editor for `Project.protocol` (research questions, search strings, databases, search date, notes). See [Data Model](data-model.md)'s "The review protocol" section for the field's shape and merge behavior.
@@ -335,7 +413,26 @@ Uses `react-pdf`'s `Document` + `Page` components. The pdf.js worker is loaded f
 
 **In-PDF search.** A 🔍 button in the header (and `Ctrl/Cmd+F`) toggles a find bar below the header; opening it focuses the input so the user can type immediately (via a `searchOpen` effect, since the input isn't mounted on the open transition). `findMatches` walks the text nodes of each rendered text layer (`.react-pdf__Page__textContent`), concatenating them per layer so a query can span multiple spans, and returns DOM `Range`s. Matches are painted with the **CSS Custom Highlight API** (`CSS.highlights` + `::highlight(slr-pdf-search)` / `::highlight(slr-pdf-search-active)`) — this tints the transparent text-layer glyphs without mutating react-pdf's DOM, and degrades gracefully where the API is unavailable. The active match is centered in the scroll container; Enter / Shift+Enter (and the ‹ › buttons) cycle matches. Crucially, the `<Page>` elements are **memoized** (`useMemo` on `[numPages, renderWidth, onTextLayerRendered]`) with a stable `onRenderTextLayerSuccess` callback, so typing in the search box reuses the same element references and React skips re-rendering the pages — otherwise every keystroke would tear down and re-render the text layers (a "TextLayer task cancelled" flood) and matches would never resolve.
 
+**The page count is capped at `MAX_PDF_PAGES` (5 000).** There is no virtualization here: every page
+becomes a React element with its own canvas, text layer and annotation layer, plus an entry in
+`pageRefs`. pdf.js correctly ignores a lying `/Count`, but it does *not* dedupe a page tree that is a
+**DAG** — a 2.4 KB file whose `/Pages` nodes each list the same child twice, 24 levels deep, reports
+16 777 216 pages. Building the element array alone measures 3.6 s and 3.6 GB at that count, which is
+a certain renderer crash from clicking a paper. When a document exceeds the cap the header shows the
+count with a `+` and the real total in its tooltip, so a truncated document says so rather than
+quietly showing fewer pages. `extractPdfText` has the matching `DEFAULT_MAX_PAGES` (2 000): its
+`maxPages` option previously defaulted to the document's own page count, which made the guard dead
+code, and there is no cancellation on that path.
+
 PDF source resolution is async: `getPlatform().getPdfSource(paper.pdf, saveHandle)` returns a `{ url, revoke? }`. The effect cleans up (revokes blob URLs) on paper/handle change or unmount.
+
+**Granting folder access carries the same cancellation guard as the load effect.** In the browser
+build, "Choose folder…" leaves the page interactive while the directory walk and the PDF read are
+still in flight, so the reviewer can select another paper meanwhile — and the load effect then starts
+its own fetch, since the grant it was waiting for has arrived. Without the guard whichever settled
+last won, which could leave paper B selected in the list and the annotation panel with paper A's PDF
+on screen: annotating one paper from another's text, with nothing to show anything was wrong. The
+grant path checks the live paper id before calling `setUrl` and revokes the loser's blob URL.
 
 ## Multiple reviewers & Consolidation
 
@@ -371,8 +468,8 @@ entry* and lines them up.
 | `apply.ts` | Writes an alignment into the data |
 | `unanimous.ts` | Finds the fields every reviewer answered identically, for `adoptUnanimousValues` to fill. Owns `comparable()` — the one rule for "did they say the same answer", shared with `disagreements.ts` and the compare popup so the three cannot drift into different verdicts |
 | `disagreements.ts` | The per-field cross-reviewer verdict (`FieldVerdict`): who answered, which category their answer falls in, whether that is agreement. What both the overview and the statistics read |
-| `metrics.ts` | Cohen's κ, Fleiss' κ, Krippendorff's α over abstract units × raters, each with an applicability check that explains refusal in a sentence. Knows nothing about papers or schemas, so it can be checked against published worked examples |
-| `agreement.ts` | Turns `projectVerdicts` into a `MetricInput` |
+| `metrics.ts` | Cohen's κ, Fleiss' κ, Krippendorff's α over abstract units × raters, each with an applicability check that explains refusal in a sentence. Knows nothing about papers or schemas, so it can be checked against published worked examples — and has been, including α with missing data |
+| `agreement.ts` | Turns `projectVerdicts` into a `MetricInput`. **Yes/no fields are excluded** — see below |
 
 **Matching cannot cross**, which is a requirement of the feature: a group's sub-entries are only
 ever matched *inside* an already-matched pair of parents, because the recursion never offers a
@@ -384,6 +481,21 @@ consolidated tree is grown to one entry per slot (the feature's "add the maximum
 automatically" rule). This is why `pruneTree` keeps *interior* gaps and drops only trailing
 empties: a reviewer with no entry for slot 2 holds an empty one there, and closing that gap would
 slide every later entry down a slot and silently re-point the alignment on the next load.
+
+**A slot is scored per member, not summed over them.** As reviewers are matched onto slots in turn,
+each candidate is compared against *everyone already in* the slot — and `combine` averages the score
+but adds the weights up, while the assignment maximises `score × weight`. Summed, a slot two
+reviewers had already landed in scored about twice one holding a single reviewer, and could outbid it
+on headcount alone. `simAgainstSlot` therefore divides by the member count, which makes slots
+comparable however full they are.
+
+This needs **three or more reviewers** *and* one of them recording fewer entries than the anchor: with
+two reviewers every slot holds exactly one member and the bias cancels exactly, which is why it went
+unnoticed. The symptom was the one thing the feature exists to prevent — an exact match pulled into a
+crowded slot while the anchor's identical entry sat alone reporting agreement 0, showing two
+reviewers as disagreeing about an answer they had both given the same way. Note that a project
+consolidated under the old scoring may re-permute its reviewer entries (and go dirty) the first time
+it is opened after the fix; the new alignment is the correct one, but the change is not announced.
 
 **It runs a node at a time, off the paint path.** Matching is not cheap — a large paper measures in
 the hundreds of milliseconds — so the hook yields to the browser between nodes rather than freezing
@@ -537,6 +649,39 @@ it is worth having all three.
 **⚠ Disagreements** (`DisagreementOverview`) lists every field where the answering reviewers gave
 different categories, grouped by paper; a row jumps to it (`selectPaper` → `openConsolidation`), which
 is the point — finding a disagreement is useless if you then have to hunt for it.
+
+### What the agreement numbers do and do not cover
+
+The three coefficients themselves are verified against published worked
+examples, including Krippendorff's α with missing data. Two things about the
+*input* are worth knowing before quoting a number from this dialog.
+
+**Yes/no fields are excluded, and the dialog says how many.** Every untouched
+boolean reads `false`, so nothing distinguishes "considered it and said no" from
+"never looked" — the same fact that makes `isUnanswered` treat an unticked box as
+unanswered and `similarity.ts` give a `false` no weight. Before this exclusion a
+boolean reached the two-answer gate only when *every* reviewer ticked it true, so
+a true/false split was dropped and false/false scored nothing: the only boolean
+units that survived were guaranteed agreements, and every real boolean
+disagreement was discarded. The coefficient came out **higher** than the truth
+(κ 0.500 measured where the honest value was 0.000), which for a published
+statistic is the worst direction to be wrong in.
+
+**Repeatable-group entries are compared in stored order, not aligned order.**
+This is the known limitation described under `disagreements.ts`, and the metrics
+inherit it: two reviewers who recorded the same findings in a different order
+score as disagreeing. Since this dialog computes over the whole project while
+alignment runs only on papers someone has opened in Consolidation, a coefficient
+from an un-consolidated project can be arbitrarily pessimistic — κ = −0.333
+measured on a two-paper case whose true value is 1.0. Align the papers first.
+
+**All fields share one category universe.** `agreementInput` pools every field of
+every paper into one unit list, so p_e is computed over a merged marginal
+distribution mixing enum labels and free-text answers. Free text contributes
+near-unique categories, which drives p_e toward 0 and κ toward raw percent
+agreement: an enum field with honest κ 0.0 and a free-text field with honest
+κ 1.0 pool to 0.706. Screening escapes this — `decisionOnly` narrows to the
+Decision enum, and that path is sound.
 
 ### Semantic equality (`Paper.equal`)
 
@@ -970,6 +1115,20 @@ actually recorded, from an import dialog, would be worse than surfacing the gap.
 dialog reports the count and points at `adoptAllUnanimousScreening` (one click, one undo step,
 Consolidation seat only) as the fix.
 
+**There are two counts, deliberately, because there are two questions.**
+`pendingUnanimous` counts papers with *any* pending unanimous fill — a decision, a reason, or both —
+and drives the notice sitting beside the **Adopt all** button in `ScreeningPanel`, so the notice and
+the button it offers cannot disagree. Counting only decisions there meant two reviewers who both
+excluded a paper for the same reason, where the consolidator set the decision by hand and left the
+reason blank, produced no notice and nothing offering to adopt the reason — and the paper booked as
+excluded-without-a-reason permanently.
+
+`pendingUnanimousDecisions` counts only papers that are still **undecided**, and is what the
+screening-import dialog reads. That dialog speaks specifically about "the not-yet-screened papers"
+and about the project having no final decision for them, so a paper that is already decided and
+merely lacks a unanimous reason must not be counted there: the sentence would promise that adopting
+changes an inclusion count which is in fact already settled.
+
 ## AI-assisted annotation (`src/llm`)
 
 A **✦ AI** button in the annotation column's header asks an LLM to read the current paper and propose values for the fields that are **still empty**. The reviewer gets a table — field, proposed value, the supporting quote from the paper, the model's confidence, and a checkbox per row — and **nothing is written until they press Apply**.
@@ -1052,7 +1211,17 @@ The same channel carries the list-models requests from `models.ts`: `LlmHttpRequ
 
 Two gates, and both are unconditional:
 
-- **`parse.ts` validates every proposal against the schema.** `resolvePath` rejects unknown names, group paths (a group holds no value), non-final segments that have no children, and any index at or beyond a node's `max`; then the value must *typecheck* against its `ResolvedDef`. It bends only where models misbehave in a way with exactly one honest reading (`"2021"` → `2021`, `"True"` → `true`, a case-off enum value snapped onto its option). Everything else — `"about 20"`, a value outside the enum, a duplicate answer for the same field — is **rejected, never guessed at**, and rejections are *shown* to the reviewer, because a silently dropped answer looks like the model never said anything. `parseAnswer` never throws: it sits on a network response, where garbage is a normal outcome.
+- **`parse.ts` validates every proposal against the schema.** `resolvePath` rejects unknown names, group paths (a group holds no value), non-final segments that have no children, and any index at or beyond a node's `max` — plus, for the LLM callers only, any index at or beyond `MAX_UNBOUNDED_INDEX` (10 000) on a node declared `max: null`, since `applyAiSuggestions` *materializes* every instance up to the index and a reply of `Findings[9007199254740990]` would otherwise be an out-of-memory kill. That ceiling is opt-in (`ResolveOptions.maxUnboundedIndex`) precisely because the same function also resolves paths that already exist in a project: applied unconditionally it made `git/merge.ts`'s `applyOne` skip a conflict the reviewer had explicitly resolved by hand, keeping "ours" with no error. Only `llm/parse.ts` and `applyAiSuggestions` ask for it; then the value must *typecheck* against its `ResolvedDef`. It bends only where models misbehave in a way with exactly one honest reading (`"2021"` → `2021`, `"True"` → `true`, a case-off enum value snapped onto its option). Everything else — `"about 20"`, a value outside the enum, a duplicate answer for the same field — is **rejected, never guessed at**, and rejections are *shown* to the reviewer, because a silently dropped answer looks like the model never said anything. `parseAnswer` never throws: it sits on a network response, where garbage is a normal outcome.
+- **A reply is only ever applied to what it was asked about.** The run records the paper, the seat
+  and the target that answered (`AiState.runFor`), and `applyAiSuggestions` refuses if any of them
+  has changed. This is not defensive padding: the dialog stays open and the paper list and seat
+  picker stay usable while a call is in flight, so selecting another paper and pressing Apply used
+  to write the reply about paper A onto paper B — fabricated content on a paper nobody read, with an
+  `aiUsage` record vouching for it — and switching seats did the same across reviewers, corrupting
+  the inter-rater data. It **refuses rather than quietly retargeting**: writing to the run's paper
+  while the reviewer looks at a different one would be correct attribution but invisible work, so
+  they would see "applied" and no change. The recorded target is also what `aiUsage` discloses,
+  rather than whichever target the picker happens to show at Apply time.
 - **`applyAiSuggestions` (`src/state/store.ts`) is one undo step.** It decides what to write *before* touching anything — a suggestion is dropped if its path no longer resolves, or if the field has been answered since the model was asked, so **the reviewer's own work is never overwritten** — and if nothing survives, it leaves no empty entry on the undo stack. It then snapshots once and mutates, creating any instances of repeatable nodes the model addressed but that did not exist yet. `lastFieldKey` is reset so the reviewer's next keystroke is not coalesced into the AI's step. `Ctrl/Cmd+Z` therefore undoes the **whole fill** in one go. It returns an `AiApplyResult` (`filled` / `skipped`) for the summary the dialog shows.
 
 ### AI marks
@@ -1207,6 +1376,76 @@ variable. None of this weakens anything a user configured:
 - The `GIT_DIR`-family variables are stripped because SaiLoR may have been launched from a shell
   that happens to be sitting inside some *other* git repository; an inherited `GIT_DIR` would
   silently point every git call below at that repository instead of the project's own.
+
+### The repository's own config is not trusted (`GIT_SAFE_CONFIG`)
+
+The environment is only half the story. A repository's `.git/config` is read before git does
+anything, and several of its keys name **commands git runs** — and this app's documented workflow is
+receiving a project folder from a collaborator. A folder that arrives by zip, USB, or shared drive
+brings its `.git/` with it, so those keys are attacker-controlled input, not user configuration.
+
+The concrete path: a `core.fsmonitor` of `printf PWNED > /tmp/proof; false` executes on
+`git status`, which the Git button reaches in one click, and `git:info` runs *automatically* on
+project open. `.git/hooks/pre-commit` gives the same on commit. Git's `safe.directory` guard does not
+apply, because the copied folder belongs to the reviewer who copied it.
+
+Every `runGit` call therefore prepends a fixed list of `-c` overrides. `-c` outranks every config
+file, so this is a hard override rather than a request:
+
+`core.fsmonitor=false`, `core.hooksPath=<nonexistent>`, `core.pager=cat`, `core.editor=false`,
+`core.alternateRefsCommand=`, `uploadpack.packObjectsHook=`, `protocol.ext.allow=never`.
+
+Two deliberate exclusions, and both are the interesting part:
+
+- **`core.sshCommand`, `credential.helper` and `gpg.program` are left alone.** Because `-c` outranks
+  the *global* config too, overriding them would break the ordinary setups the section above is
+  careful not to touch. They also only run on an explicit network action the user asked for — never
+  on merely opening a folder, which is the boundary that actually matters here.
+- **`diff.external` is not in the list, and this is not an oversight.** Setting it empty does not
+  mean "no external diff": git tries to exec the empty string and the diff dies with `cannot run :`.
+  Swapping an attacker's differ for a guaranteed failure is not a fix — it silently emptied the Git
+  panel's diff for *every* user while `porcelain` kept working, so nothing looked wrong.
+  `--no-ext-diff`, passed on the diff invocation itself, is the flag that actually means "use your
+  own", and it is what the diff call uses.
+
+**`--no-textconv` on the diff is not optional either.** `diff.<driver>.textconv` is selected by an
+in-tree `.gitattributes`, so `-c` cannot pre-empt it, and `--no-ext-diff` does not cover it — they
+are separate mechanisms. Verified: a received folder carrying `* diff=evil` plus a
+`diff.evil.textconv` in its own config executes that command on `git status`, which is one click
+from opening the project, exactly like the `core.fsmonitor` case.
+
+`filter.*` clean/smudge drivers and custom `merge.<driver>.driver`s cannot be disabled by `-c` at
+all and are the known residuals. Both run only on an explicit commit or pull, not on opening a
+folder — which is the boundary this section is about.
+
+### Writes never follow a symlink
+
+`writeFile` follows a symlink and writes the *target*, and one save path is never confirmed by a
+dialog: the sibling `<name>-fulltext.json` that "Start full-text screening" derives from the
+project's own location. Shipping that name as a symlink to `~/.zshrc` turned one click into an
+overwrite of a shell startup file — with substantially attacker-chosen content, since
+`serializeProject` round-trips unknown keys verbatim. Every write in `electron/main.ts` calls
+`assertNotSymlink` first, which uses `lstat` (reporting the link itself rather than what it points
+at). A *parent* directory that is a symlink is fine and stays working — that is ordinary on macOS,
+where `/tmp` is one.
+
+**Checking the leaf is not enough.** `assertNotSymlink` inspects only the final component, which
+leaves the directory case open: a repository carrying `sub -> /elsewhere` accepts a relative path of
+`sub/project.json` — no `..`, and the leaf really is an ordinary file — and the write lands outside
+the repository. `assertInsideRoot` resolves the *parent* with `realpath`, following every link in
+the chain, so containment is checked against where the write actually goes rather than where the
+path string claims it goes. `slr-file://` had the read-side version of the same hole and now
+realpaths both sides before serving: `path.resolve` collapses `..` but follows no links, so a
+`pdfs/paper.pdf` symlinked to `/etc/passwd` used to resolve inside the project and be served.
+
+The relative-path rule itself lives in **`src/git/relpath.ts`**, not in `electron/main.ts`, for the
+same reason `validateGitUrl` does: `electron/` is outside vitest's include, and a security gate no
+test can reach is one nobody can change safely. It splits on both separators (`p.split('/')` left
+`..\..\Users\victim\.bashrc` as a single opaque segment on POSIX while `path.win32.join` honours
+it), rejects Windows absolute forms explicitly, and rejects any `.git` segment — a valid relative
+path, but never project data, and a write-to-`hooks` primitive. That comparison strips trailing dots
+and spaces and lowercases, because Win32 strips them from path components itself, so `.git.\config`,
+` .git/config` and `.GIT/config` all reach the same directory.
 
 ### Reviewer seat identity
 
@@ -1597,6 +1836,23 @@ until every row is decided) leave.
 ## Hooks
 
 - **`useKeybindings`** (`src/hooks/useKeybindings.ts`): Global keyboard shortcuts registered on `window.keydown`. Handles open (Ctrl/Cmd+O), save (Ctrl/Cmd+S), save-as (Ctrl/Cmd+Shift+S), paper navigation (Alt+↓/↑, `[`/`]`), zoom/font (Ctrl/Cmd + `+/=/-`/`0` → PDF zoom; add Shift → app font size), and help (F1). Paper navigation skips when typing in a field (unless Alt is held). Zoom/font detection matches `e.key` and `e.code` to handle numpad and international layouts; reset is detected by the digit-0 `e.code` (Shift-independent) to avoid the German Shift+0 → `=` clash. Copy/cut/paste/undo are left to the browser/Electron Edit menu.
+
+  **Bare-key bindings are suppressed while anything blocking is on screen.** The screening decision
+  keys (`I`/`E`/`U`, `1`–`9`) and paper navigation act on the paper *behind* a dialog, invisibly, so
+  `aModalIsOpen()` gates them on a DOM query. The selector lists the blocking surfaces —
+  `.modal-overlay, .error-overlay, .menu` — rather than asserting that every dialog renders a
+  `.modal-overlay`, which was the original rule and was false twice over: a failed save renders
+  `.error-overlay`, and an open `Dropdown` renders `.menu`, so pressing `e` behind a save-failure
+  overlay, or typing the first letter of a project you were hunting for in the Open menu, silently
+  excluded the current paper and auto-advanced. Modifier combos stay live behind a modal on purpose.
+
+  **Ctrl/Cmd+S commits the focused edit first, in the project editor.** The schema field name and the
+  screening reason label both hang their confirm-before-you-lose-answers guards on `blur`, and a
+  keyboard save moves no focus — so without this, Ctrl+S was a way to land a destructive rename
+  without ever being asked. Blur handlers and the zustand writes they make are synchronous, so the
+  save sees the result, including a rename the reviewer just declined. Scoped to the editor:
+  annotation fields have no such guard, and taking someone's cursor mid-sentence to save would be
+  pure cost.
 
 - **`useDirtyGuard`** (`src/hooks/useDirtyGuard.ts`): **Browser only.** Registers a `beforeunload` listener that calls `e.preventDefault()` when either the project *or* the editor's draft is dirty, triggering the browser's "unsaved changes" confirmation. Both, for the same reason `useElectronCloseGuard`'s `isDirty()` checks both: an unsaved schema draft is no less lost on a tab close than an unsaved annotation, and while the editor is open it is the only thing on screen. It is skipped under Electron (`isElectron()`), because a `beforeunload` that returns a value there silently cancels the quit with no dialog — Electron handles unsaved changes via a native dialog in the main process instead (see `useElectronCloseGuard` and the quit flow below).
 

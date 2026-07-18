@@ -204,7 +204,30 @@ This serves the app on `http://localhost:8080`. The volume in `docker-compose.ym
 http://localhost:8080/?project=/projects/project.example.json
 ```
 
-The `nginx.conf` adds the correct MIME type for `.mjs` files (needed by the pdf.js worker), sets immutable caching for hashed `/assets/`, serves `/projects/` with permissive CORS headers, and falls back to `index.html` for SPA routing.
+The `nginx.conf` adds the correct MIME type for `.mjs` files (needed by the pdf.js worker), sets immutable caching for hashed `/assets/`, serves `/projects/` same-origin only, and falls back to `index.html` for SPA routing. It also sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'` and `Referrer-Policy: no-referrer` on every response.
+
+**`/projects/` no longer sends `Access-Control-Allow-Origin: *`.** It used to, which meant any
+website a reviewer happened to visit could read every project file the deployment serves — the
+review data and the reviewers' recorded identities — with a plain `fetch`, needing only the URL. On
+a localhost or intranet deployment that is a low bar. The app and its project files are served from
+the same origin in `docker-compose.yml` and in everything these docs describe, and same-origin
+fetches need no CORS header, so nothing in the documented setup changes.
+
+If you genuinely serve the app from a *different* origin than its project files, add the one origin
+you mean to the `/projects/` block — never `*`:
+
+```nginx
+add_header Access-Control-Allow-Origin "https://sailor.example.org" always;
+```
+
+Understand what that grants: any page on that origin can read every project file, so it should be an
+origin you control and trust as much as the data.
+
+**A note on `add_header` inheritance, because it is a trap.** nginx applies a level's `add_header`
+directives only when that level declares *none* of its own. The `/assets/` and `*.mjs` locations set
+`Cache-Control`, so they would otherwise lose every server-level security header — including
+`nosniff`, on the locations that serve the JavaScript. The config repeats the security headers inside
+those blocks on purpose; removing the duplication silently removes the protection.
 
 Equivalent raw Docker commands:
 
@@ -282,6 +305,27 @@ git is installed, check `which git` in a terminal against what a GUI-launched ap
 credential helper, SSH agent, and host-key configuration, exactly as a terminal `git` command would.
 The one thing that is turned off is a *terminal* prompt (`GIT_TERMINAL_PROMPT=0`) — there is no
 terminal for git to prompt at, so leaving that on would hang the app instead of failing honestly.
+
+**A repository's own config is overridden, because a received folder is untrusted input.** Several
+`.git/config` keys name commands git runs, and a project folder that arrives by zip, USB, or shared
+drive brings its `.git/` along. A hostile `core.fsmonitor` executes on `git status` — one click on
+the **Git** button — and `git:info` runs automatically on project open, so this is reachable without
+the user doing anything git-shaped at all. Every git call therefore passes fixed `-c` overrides
+(`core.fsmonitor`, `core.hooksPath`, `core.pager`, `core.editor`, `core.alternateRefsCommand`,
+`uploadpack.packObjectsHook`, `protocol.ext.allow`), which outrank every config file.
+
+Two practical consequences worth knowing:
+
+- **Your repository's hooks do not run** for operations SaiLoR performs. If you rely on a
+  `pre-commit` hook, run those commits from a terminal.
+- **Your credential helper, SSH command and signing program are untouched**, so authentication and
+  commit signing work exactly as they do in a terminal. Those only run on an explicit network action
+  you asked for, never on merely opening a folder.
+
+`filter.*` clean/smudge drivers cannot be overridden this way and remain the known residual; they run
+only on an explicit commit or pull. See `architecture.md`'s "The repository's own config is not
+trusted" for the full reasoning, including why `diff.external` is handled with `--no-ext-diff` on the
+diff call instead of an override.
 
 **What `git → Commit` does for the project's own file**: when it is a tracked modification that
 parses as a project on both HEAD and the working tree, its changes are listed field by field —
