@@ -29,12 +29,12 @@ the project JSON that will silently eat your changes if you don't know about it.
 ## Quick start
 
 Download the installer for your system from the [releases page](https://github.com/Gram21/SaiLoR/releases)
-and run it. See the main README's [Installing a release](../README.md#installing-a-release) for the
+and run it. See the main README's [Installing a release](https://github.com/Gram21/SaiLoR/blob/main/README.md#installing-a-release) for the
 exact steps per system, including the one-time Gatekeeper/SmartScreen click-through an unsigned build
 needs on macOS and Windows.
 
 (Building and running from source instead — for development — is covered in the main README's own
-[Quick start](../README.md#quick-start).)
+[Quick start](https://github.com/Gram21/SaiLoR/blob/main/README.md#quick-start).)
 
 From the start screen:
 
