@@ -2,16 +2,16 @@
 
 **Desktop app only.** Git support runs your own `git` binary, so it can use your real
 `~/.gitconfig`, your credential helper, and your SSH agent — exactly as a terminal `git` command
-would. A web page can't spawn a process or read your git config, so there's no honest way to offer
-this in the browser build; the entry points still appear there, greyed out, with a note pointing at
-the desktop app.
+would. (SaiLoR's discontinued web build could never have offered this either — a web page can't spawn
+a process or read your git config — but that's moot now: the web build no longer opens projects at
+all, see the main [README](User-Guide).)
 
 If `git` isn't on your `PATH` in the desktop app, the same controls appear greyed out with git's own
 error explaining why.
 
 ## Cloning a repository
 
-**Import from git…**, on the start screen and in the toolbar's *Open ▾* menu: paste a repository URL,
+**Import from remote git…**, on the start screen and in the toolbar's *Open ▾* menu: paste a repository URL,
 pick a destination folder, confirm. A clone of a repository full of PDFs can take a while, so you get
 a spinner and an elapsed-seconds line rather than a frozen-looking window. On success you pick which
 project JSON to open, and the picker already starts inside the folder that was just cloned.
