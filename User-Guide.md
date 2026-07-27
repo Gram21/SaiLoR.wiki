@@ -27,7 +27,7 @@ the project JSON that will silently eat your changes if you don't know about it.
 | [Screening](Guide-Screening) | The fast include/exclude pass that usually comes before annotation, and starting the next phase from it |
 | [Working with several reviewers](Guide-Multi-Reviewer) | Independent reviewers, Consolidation, agreement statistics, disagreements, reviewer-seat identity |
 | [Setting up a project](Guide-Project-Editor) | Building the annotation schema, adding papers, importing references, duplicate detection, the review protocol |
-| [Git support](Guide-Git) | Cloning, committing field by field, pulling, and resolving merge conflicts (desktop app only) |
+| [Git support](Guide-Git) | Cloning, committing field by field, pulling, switching/creating branches, and resolving merge conflicts (desktop app only) |
 
 ## Quick start
 
