@@ -23,7 +23,7 @@ the project JSON that will silently eat your changes if you don't know about it.
 | Page | What's in it |
 | --- | --- |
 | [Things to know](Guide-Things-To-Know) | Warnings worth reading before you rely on this for real review data |
-| [Getting started](Guide-Getting-Started) | Opening a project, the three-pane layout, annotating, search, grabbing text from the PDF, highlighting/sticky notes/PDF export, validating |
+| [Getting started](Guide-Getting-Started) | Opening a project, the three-pane layout, annotating, search, grabbing text from the PDF, highlighting/sticky notes/PDF export, linking a mark to a field, validating |
 | [Screening](Guide-Screening) | The fast include/exclude pass that usually comes before annotation, and starting the next phase from it |
 | [Working with several reviewers](Guide-Multi-Reviewer) | Independent reviewers, Consolidation, agreement statistics, disagreements, reviewer-seat identity |
 | [Setting up a project](Guide-Project-Editor) | Building the annotation schema, adding papers, importing references, duplicate detection, the review protocol |
