@@ -51,6 +51,30 @@ selection into it. Numeric fields pull out the first number in the selection.
 This is the fastest way to fill in most fields without retyping anything from the paper — select the
 sentence that supports a claim, click ⧉ next to *Claim*, done.
 
+## Highlighting and commenting in the PDF
+
+Select text in the PDF and a small color toolbar appears — pick a color to highlight the selection
+and open a note box for it right away. Click any existing highlight later to reopen that box: change
+its color, edit or clear the note, or delete it. Press **Escape**, click elsewhere, or scroll the page
+to close the box without deleting anything.
+
+These highlights and notes are your own — in a multi-reviewer project, each reviewer (and
+Consolidation) sees only their own marks, just like annotation answers. They're saved with the
+project like everything else, but on their own file per paper per reviewer, so two people marking up
+the same PDF never conflict in git.
+
+**More annotation tools.** The 📝 button in the PDF header opens a row of annotation tools below it:
+
+- A post-it button for dropping a sticky note anywhere on the page — click the button, then click
+  the spot in the PDF, and the note's comment box opens right away.
+- ‹ › buttons to step through every highlight and note on the paper, in reading order, jumping
+  straight to each one's exact spot on the page (not just the top of the page it's on).
+- A 📤 button (enabled once you have at least one highlight or note) that exports the PDF with your
+  marks burned in as real PDF annotation objects any PDF reader can show — for sharing outside
+  SaiLoR. Choose to save it as a new file (the default) or overwrite the paper's own PDF in place;
+  the app warns before the second option, since that file is shared with every other reviewer and
+  overwriting it is likely to cause a git conflict.
+
 ## The completeness dot
 
 Each paper in the list carries a status dot on its left. In an ordinary (non-screening) project, it
