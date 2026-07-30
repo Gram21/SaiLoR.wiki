@@ -69,6 +69,7 @@ itself needed no change for this feature:
   },
   "provenance": null,  // optional; ProjectProvenance | null — see "Screening" below
   "protocol": null,    // optional; ProjectProtocol | null — see below
+  "schemaInfo": null,  // optional; string | null — a free-text schema-wide comment, see below
   "papers": [ /* Paper[] — annotations/reviews live in annotations/ on disk, but appear here once reassembled */ ],
   // any other top-level keys are preserved verbatim on save; keys inside
   // `config`, however, are NOT — config is rebuilt from its known fields on
@@ -107,6 +108,7 @@ Each schema node defines a field or group in the taxonomy:
 | `options` | no | — | Array of strings on a `string` field → renders as a filterable enum dropdown (ComboBox). Only valid when `type` is `"string"` |
 | `required` | no | `false` | Marks a **field** (a node with a `type`) as one the reviewer must fill; shown with a red `*`, checked by `validate.ts`'s `required` issue. Rejected on a group (holds no value); **silently dropped on a `boolean`** — a checkbox is never "empty" (`isEmptyValue` returns `false` for booleans), so `required` there can never fire. `resolveSchema` drops the flag on load (not a load error), and the schema editor doesn't offer it for a boolean field |
 | `description` | no | — | Optional tooltip text |
+| `visibleIf` | no | — | Name of a field that gates this node's visibility: hidden until that field is "answered" — `true` for a boolean, non-null/non-empty for anything else. Allowed on any node, field or group alike — gating a group hides its whole subtree at once. Either a same-level sibling (same `children` array, or the same root-level list) or any field along this node's direct ancestor chain (parent, parent's parent, ...) — never a cousin (an ancestor's own sibling), only a straight lineage. The *target* must itself be an answerable field (have a `type`); an invalid reference (self, a nonexistent name, or a group target with no `type`) is silently dropped during resolution rather than rejected, including one left stale by a later rename/removal of the target field — same degrade-defensively convention as `required` on a boolean above |
 
 **Validation rules** (enforced by zod in `annotationDefSchema`):
 - `name` must be a non-empty string
@@ -201,6 +203,7 @@ interface Project {
   screening: ScreeningConfig | null  // config.screening; see "Screening" below
   provenance: ProjectProvenance | null  // set by "New from screening…"; see "Screening" below
   protocol: ProjectProtocol | null   // the review's authored protocol; see below
+  schemaInfo: string | null   // free-text schema-wide comment; see below
   extra: Record<string, unknown>  // unknown top-level fields preserved
 }
 
@@ -622,6 +625,26 @@ A guard covers the two-serializer hazard the whole thing depends on: `buildProje
 serializer) and `serializeProject` (the core's) must both carry every root field or one silently
 drops it depending on which path last saved — `editorStore.test.ts` round-trips a project with every
 root field set through both and fails if they disagree.
+
+## The schema-wide comment (`Project.schemaInfo`)
+
+`Project.schemaInfo: string | null` is a single free-text note about the annotation schema as a
+whole — what the fields mean together, how to use them, anything a reviewer should read before
+annotating — authored in the project editor's collapsed *Schema info* section. It follows `protocol`'s
+precedent exactly: a root-level field (so it survives `config`'s save-time rebuild), parsed
+defensively by `parseSchemaInfo` (anything other than a non-blank string degrades to `null`, never
+thrown), written only when non-null, and covered by the same `editorStore.test.ts` two-serializer
+round-trip guard. Unlike `protocol`, it is one plain string rather than a nested record, so a
+two-sided divergent edit gets a `FieldConflict` for the reviewer to resolve later (the same pattern
+`title` uses) instead of refusing the whole merge — a conflict row expresses "pick one string" just
+fine, where it cannot express "half a protocol".
+
+`AnnotationPanel` shows an ⓘ button in its header whenever `schemaInfo` is set, opening
+`SchemaInfoDialog`. That dialog also opens automatically the first time a project with a comment is
+loaded (`store.ts`'s `schemaInfoOpen`, set in `loadFromText`) — dismissible via its × button, an
+"Okay" button, an outside click, or Escape, same as `HelpDialog`. It renders at a higher z-index
+(400) than every other modal in the app, including a `HelpDialog` already open underneath it, per the
+explicit requirement that it never end up blocked by anything else.
 
 ## Merging two copies of a project
 

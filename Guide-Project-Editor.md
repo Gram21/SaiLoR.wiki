@@ -31,6 +31,14 @@ Each row is one field or group:
   stays free text.
 - **Required** — the reviewer must fill it in before Validate is satisfied. Not offered on *Yes/No*
   fields; see [Things to know](Guide-Things-To-Know#a-smaller-one-a-yesno-field-can-never-be-reported-as-missing).
+- **Show only if** — pick a field here to hide this row until that field has an answer (a checked
+  *Yes/No*, or anything non-empty for other types). Available on *Group* rows too, not just fields —
+  gating a group hides everything nested inside it at once, rather than each field individually. Leave
+  it on *Always visible* for no gating. The dropdown offers fields at the *same level* (same group, or
+  the top level) and, separately, any *ancestor* field this row is nested under — the group it's
+  inside, that group's own group, and so on — so "hide this until its parent field is answered" works
+  directly. A field further removed than that (a cousin, e.g. a sibling of one of those ancestors)
+  can't be picked.
 - **Drag a row's ⠿ handle** to reorder or nest it: drop near a row's top or bottom edge to place it
   before or after; drop in the middle of a row to nest it inside.
 
@@ -80,6 +88,15 @@ pre-registered SLR needs to report:
 Every field is optional, and it's saved as a real, dedicated `protocol` key in the project JSON — see
 why that matters in
 [Things to know](Guide-Things-To-Know#hand-editing-config-in-the-json-silently-deletes-your-changes).
+
+### Schema info
+
+Another optional, collapsible section, right below the protocol one: a single free-text note about
+the schema as a whole — what the fields mean together, how to use them, anything a reviewer should
+read before they start. Unlike a field's own description (hover its ⓘ marker while annotating), this
+one is shown once per project: an ⓘ button in the annotation panel's header opens it, and it also
+opens on its own the first time a reviewer loads a project that has one — closed via its × button, an
+"Okay" button, or Escape.
 The section starts collapsed unless the project already has a protocol recorded, so an existing one is
 never hidden behind a disclosure you'd have to know to open.
 
