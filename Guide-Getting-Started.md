@@ -87,13 +87,25 @@ the same PDF never conflict in git.
 **Linking a highlight or note to a field.** Next to every annotation field is a small 🔗 button —
 click it to record why you picked this value. It opens a box showing what's already linked (or "No
 links yet"); click **+ Link a highlight or note** to fold out a scrollable list of the paper's other
-highlights and notes, with a search box at the bottom if there are a lot of them. Clicking a
-highlight/note's text — in either list — jumps to it in the PDF so you can see which one it is,
-without closing the box or changing anything; click **Link** to actually attach it. The button shows
-a count once you've linked one or more (`🔗 2`). A highlight or note can be linked to any number of
-fields, and a field can have any number linked to it. To remove a link, click the × next to it —
-either in the field's own box, or by opening the highlight/note itself in the PDF, where its box
-lists every field it's linked to.
+highlights and notes, with a search box at the bottom if there are a lot of them. That list is sorted
+with up to 3 highlights/notes you made *this session* first, most recent first (a little extra space
+marks where that group ends), then everything else in reading order down the paper — a highlight
+that's simply been in the file since a previous sitting is never pinned there, however new its own
+timestamp looks. Clicking a highlight/note's own text — in
+either list — jumps to it in the PDF so you can see which one it is, without closing the box or
+changing anything; click **Link** to attach it — its button flips to **×** right there without the row
+jumping anywhere, and it moves up into the linked list above the next time you open the box. The 🔗
+button shows a count once you've linked one or more (`🔗 2`). A highlight or note can be linked to any
+number of fields, and a field can have any number linked to it.
+
+If you highlight or note something and then open a field's 🔗 box right away, that highlight/note links
+itself automatically — no need to find and click it. Typing the value into that same field first still
+counts as "right away" and links it too. Doing anything else first — editing a different field, adding
+or removing an entry, undoing, touching another mark — cancels the offer, and you pick it from the list
+by hand instead.
+
+To remove a link, click its × — either in the field's own box, or by opening the highlight/note itself
+in the PDF, where its box lists every field it's linked to.
 
 ## The completeness dot
 
