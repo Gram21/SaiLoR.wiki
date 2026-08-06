@@ -33,10 +33,16 @@ one to switch:
   uncommitted work into the new branch field by field — the same engine [Pull](#pull) uses below), or
   **cancel**.
 
-**+ New branch…**, the last entry in the dropdown, creates a branch at your current commit and
+**+ New branch…**, near the end of the dropdown, creates a branch at your current commit and
 switches to it right away, going through the exact same carry-over-or-not flow above. Since the new
 branch starts as an identical copy of the one you're on, carrying uncommitted changes into it can
 never itself produce a conflict — there's nothing for your changes to disagree with yet.
+
+**- Delete branch…**, the last entry, opens a small dialog to pick a local branch (never the one
+you're on) and delete it. Git refuses on its own — with its own message shown verbatim — when the
+branch isn't fully merged into the one you're on; there's no force option here, so if you really mean
+it, do that from a terminal. Only local branches are offered: deleting a remote one needs
+`git push origin --delete`, a different, more consequential operation this dialog doesn't attempt.
 
 ### Field-level commit review
 
@@ -63,7 +69,12 @@ because committing at that point would write nothing new; pressing it just perfo
 directly, with no message needed.
 
 Any change to a file *other* than the open project's own — a PDF you added, say — still shows as a
-plain whole-file checkbox underneath, exactly as before field-level review existed.
+plain whole-file checkbox underneath, exactly as before field-level review existed. Each of those
+rows also has a small **↺** button: for a file you've already committed before, it reverts that one
+file back to the last commit; for a new, untracked file, it deletes it from disk. Either way you're
+asked to confirm first, and it cannot be undone. A renamed file or one with an unresolved merge
+conflict has no ↺ at all — reverting either correctly takes more than SaiLoR does here, so it's left
+for you to sort out with git directly rather than have the button guess.
 
 ## Pull
 
@@ -88,12 +99,43 @@ answer into, or take one side wholesale with the ◀ / ▶ buttons.
 committed until every conflict has been decided — the **Finish merge** button stays disabled until
 then.
 
-### What Pull (and carrying changes into a new branch) refuses to guess at
+## Merging another branch
+
+**Merge branch…**, a quieter text button in the panel's header, next to the close button — merging is
+a deliberate, occasional action, so it deliberately doesn't sit in the commit/pull/push row you use
+every session. It opens a small dialog: pick a branch from the dropdown (grouped into **Local**
+branches and **Remote** ones like `origin/side` that a fetch has brought in), and the dialog spells out
+the direction in plain language — "Merge *branch* into the current branch *your-branch*" — so it's
+never ambiguous which way things merge. Press **OK** and it runs the ordinary `git merge`, with the
+same field-by-field reconciliation Pull uses: "already up to date", a fast-forward, a merge commit
+made straight away when the two sides don't disagree, or the same conflict dialog above when they do.
+Cancel there and the merge is aborted; the repository ends up exactly where it started.
+
+Picking a remote branch fetches first, so you get it as it is now, not as it was the last time
+anything fetched. Merging never moves you off your branch — that's what
+[Switching branches](#switching-branches) is for.
+
+Both Merge and Pull work on the **file on disk**, so both are greyed out while you have unsaved
+annotations, and both refuse outright if anything else in the repository is uncommitted — commit or
+stash that first.
+
+## Commit history
+
+**History…**, next to Merge branch… in the panel's header, lists the commits that changed the open
+project's own file — not the whole repository, just this project — newest first. Click a row to see
+what it changed: the same field-by-field "Was/Now" view the commit review above uses, computed
+against that commit's parent, but read-only — history is for looking back, not for redoing a
+decision. A commit shows "Initial commit — nothing to compare" if it has no parent, and a note about
+the schema/protocol/etc. having changed instead of a diff if that commit isn't one field-level diffing
+can make sense of. The list is capped at the latest 250 commits; past that it says so rather than
+cutting off silently.
+
+### What Pull, Merge, and carrying changes into a new branch refuse to guess at
 
 A few kinds of disagreement can't be expressed as a field-level conflict, so instead of guessing,
 SaiLoR aborts cleanly — nothing changes — and tells you what to reconcile first. This applies equally
-to Pull and to carrying uncommitted changes into a branch switch, since both go through the same
-merge:
+to Pull, to Merge branch…, and to carrying uncommitted changes into a branch switch, since all three
+go through the same merge:
 
 - The **annotation schema** was changed on both sides, differently — it decides the shape of every
   tree, so there's no per-field answer to offer.
