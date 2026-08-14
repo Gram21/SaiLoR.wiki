@@ -7,7 +7,7 @@ cardinality-controlled taxonomy) and the papers' metadata; a sibling `annotation
 actual annotation data, one file per paper per reviewer (plus a consolidated file), so two reviewers
 working on different papers rarely collide in git. The app renders each paper's PDF beside a form
 generated from the schema, and writes annotations back into that split layout. See
-[Data Model](data-model.md) for the exact shape and the automatic migration from the old single-file
+[Data Model](data-model) for the exact shape and the automatic migration from the old single-file
 format.
 
 **SaiLoR is Electron-desktop-only.** The codebase used to also ship a static web SPA and a Docker
@@ -15,7 +15,7 @@ self-hosting deployment; both are discontinued — the web build now shows a "us
 notice at runtime instead of any project-opening UI. The `PlatformAdapter` seam that used to absorb
 the difference between the Electron and browser runtimes still exists, but the non-Electron
 implementation (`UnsupportedAdapter`) now just refuses every action; see
-[Architecture](architecture.md)'s Platform Adapter section for why the seam is still there.
+[Architecture](architecture)'s Platform Adapter section for why the seam is still there.
 
 This wiki is the **developer** documentation. If you are here to *use* SaiLoR — installing a release,
 authoring a project file, annotating a paper — start with the
@@ -25,10 +25,10 @@ authoring a project file, annotating a paper — start with the
 
 | Page | What it covers |
 |---|---|
-| **[Quickstart](quickstart.md)** | What SaiLoR is, the tech stack, the commands you actually need, and the repository layout. **Start here.** |
-| **[Architecture](architecture.md)** | The `PlatformAdapter` seam, the Zustand stores and undo/redo, the component tree, the git integration, the Electron main process, and how the build is wired. |
-| **[Data Model](data-model.md)** | The project file format, the in-memory types, and the load → normalize → edit → prune → serialize lifecycle that keeps a hand-edited JSON safe. |
-| **[Operations](operations.md)** | Developing, building, testing, CI, releasing the desktop installers, deployment (static / Docker / Electron), and how these wiki pages are kept in sync. |
+| **[Quickstart](quickstart)** | What SaiLoR is, the tech stack, the commands you actually need, and the repository layout. **Start here.** |
+| **[Architecture](architecture)** | The `PlatformAdapter` seam, the Zustand stores and undo/redo, the component tree, the git integration, the Electron main process, and how the build is wired. |
+| **[Data Model](data-model)** | The project file format, the in-memory types, and the load → normalize → edit → prune → serialize lifecycle that keeps a hand-edited JSON safe. |
+| **[Operations](operations)** | Developing, building, testing, CI, releasing the desktop installers, deployment (static / Docker / Electron), and how these wiki pages are kept in sync. |
 
 ## How this wiki is maintained
 
@@ -39,5 +39,5 @@ wiki rather than merging into it.
 
 Editing a page here is still fine: a second Action imports wiki edits back into `openwiki/` and
 commits them to `main`, so the two do not drift. See
-[Operations → Wiki sync](operations.md#wiki-sync) for the mechanics — including
+[Operations → Wiki sync](operations#wiki-sync) for the mechanics — including
 why the two Actions cannot trigger each other in a loop.

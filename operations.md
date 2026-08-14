@@ -253,7 +253,7 @@ Paper navigation with `[`/`]` is disabled when typing in an input field; Alt-arr
 
 SaiLoR is Electron-only now, so there is one save path: **Save** writes `project.json` plus the
 changed files under `annotations/` to the opened file's location; **Save as…** opens the native save
-dialog, then does the same at the new location. See [Data Model](data-model.md)'s "On-disk layout" and
+dialog, then does the same at the new location. See [Data Model](data-model)'s "On-disk layout" and
 "Assembling and splitting on disk" for exactly what gets written. (The browser's File System Access
 API / download-fallback save paths this table used to compare against were deleted along with the
 rest of `src/platform/browser.ts` — see "SaiLoR is Electron-desktop-only" above.)

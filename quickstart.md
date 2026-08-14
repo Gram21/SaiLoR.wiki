@@ -7,14 +7,14 @@ SaiLoR is a tool for reviewers conducting **Systematic Literature Reviews (SLRs)
 
 1. **An annotation schema** — a nested, cardinality-controlled taxonomy defining what fields to extract from each paper, stored in `project.json`.
 2. **A list of papers** — each with a PDF path and metadata, also in `project.json`.
-3. **Every reviewer's/consolidation's annotation data** — the actual filled-in answers, stored separately under `annotations/<paperId>/` (see "On-disk layout" below and [Data Model](data-model.md)).
+3. **Every reviewer's/consolidation's annotation data** — the actual filled-in answers, stored separately under `annotations/<paperId>/` (see "On-disk layout" below and [Data Model](data-model)).
 
 The app renders the PDF in the middle pane, shows the annotation form on the right, and lets you **grab text directly from the PDF** to populate fields. Annotations are saved back to the split files described above.
 
 A project can also be set to **screening** mode instead of authoring a schema: one fast
 Include/Exclude decision per paper (plus a reason when excluded), usually made from the title and
 abstract before annotation even begins. See the "Screening" sections of
-[Architecture](architecture.md) and [Data Model](data-model.md).
+[Architecture](architecture) and [Data Model](data-model).
 
 ### On-disk layout
 
@@ -37,7 +37,7 @@ single all-in-one JSON file used to make two reviewers working on different pape
 reviewer slots of the same paper) collide in git on every save; splitting the data means ordinary
 git tracks, diffs, and merges each paper/reviewer's file independently. **A project saved in the
 old single-file shape opens and continues to work as before — it is migrated to the split layout
-automatically on the next save, with no explicit "migrate" step.** See [Data Model](data-model.md)
+automatically on the next save, with no explicit "migrate" step.** See [Data Model](data-model)
 for the full shape and migration mechanics.
 
 ## SaiLoR is Electron-desktop-only
@@ -49,7 +49,7 @@ CI/typecheck pipeline and Vite build still pass), but at runtime it shows a "Sai
 been discontinued — use the desktop app" message and blocks all project-opening UI before any file
 picker or project state can be reached (`src/App.tsx`'s `isElectron()` gate). Docker self-hosting
 serves that same static build, so it no longer does anything useful either. See
-[Architecture](architecture.md) and [Operations](operations.md) for what this removed
+[Architecture](architecture) and [Operations](operations) for what this removed
 (`src/platform/browser.ts`, `src/platform/idb.ts`, the `?project=<url>` loader) and why.
 
 The **desktop app (Electron)** — local files, native Open/Save dialogs, custom `slr-file://`
@@ -207,6 +207,6 @@ npm run typecheck
 
 ## Where to Go Next
 
-- [Architecture](architecture.md) — platform adapter pattern, state management, component tree, Electron integration
-- [Data Model](data-model.md) — project file format, schema resolution, annotation tree lifecycle (load → normalize → edit → prune → serialize)
-- [Operations](operations.md) — build, test, deployment, keyboard shortcuts, change guidance
+- [Architecture](architecture) — platform adapter pattern, state management, component tree, Electron integration
+- [Data Model](data-model) — project file format, schema resolution, annotation tree lifecycle (load → normalize → edit → prune → serialize)
+- [Operations](operations) — build, test, deployment, keyboard shortcuts, change guidance
