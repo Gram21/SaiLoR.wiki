@@ -7,7 +7,7 @@ cardinality-controlled taxonomy) and the papers' metadata; a sibling `annotation
 actual annotation data, one file per paper per reviewer (plus a consolidated file), so two reviewers
 working on different papers rarely collide in git. The app renders each paper's PDF beside a form
 generated from the schema, and writes annotations back into that split layout. See
-[Data Model](data-model) for the exact shape and the automatic migration from the old single-file
+[Data Model](Concepts-Data-Model) for the exact shape and the automatic migration from the old single-file
 format.
 
 **SaiLoR is Electron-desktop-only.** The codebase used to also ship a static web SPA and a Docker
@@ -19,25 +19,28 @@ implementation (`createUnsupportedAdapter`) now just refuses every action; see
 
 This wiki is the **developer** documentation. If you are here to *use* SaiLoR — installing a release,
 authoring a project file, annotating a paper — start with the
-[README](https://github.com/Gram21/SaiLoR#readme) instead.
+[README](https://github.com/Gram21/SaiLoR#readme) instead, and use
+[`docs/annotation-schema.md`](https://github.com/Gram21/SaiLoR/blob/main/docs/annotation-schema.md)
+as the project file authoring reference.
 
 ## Contents
 
 | Page | What it covers |
 |---|---|
-| **[Quickstart](quickstart)** | What SaiLoR is, the tech stack, the commands you actually need, and the repository layout. **Start here.** |
-| **[Architecture](architecture)** | The `PlatformAdapter` seam, the Zustand stores and undo/redo, the component tree, the git integration, the Electron main process, and how the build is wired. |
-| **[Data Model](data-model)** | The project file format, the in-memory types, and the load → normalize → edit → prune → serialize lifecycle that keeps a hand-edited JSON safe. |
-| **[Operations](operations)** | Developing, building, testing, CI, releasing the desktop installers, deployment (static / Docker / Electron), and how these wiki pages are kept in sync. |
+| **[Quickstart](quickstart)** | What SaiLoR is, the split `project.json` + `annotations/` storage format, the tech stack (React 19, Electron, Vite, Zustand, Zod), why SaiLoR is Electron-desktop-only, the commands you actually need, and the repository layout. **Start here.** |
+| **[Architecture](architecture)** | The renderer/main process split, the `PlatformAdapter` seam (and why the inert non-Electron adapter still exists), the Zustand stores and undo/redo (incl. PDF marks), the component tree, multi-reviewer consolidation with stored alignment, the git integration (concurrent reads), the Electron main process and signed update feed, and how the build is wired. |
+| **[Data Model](Concepts-Data-Model)** | The project on-disk format (meta-only `project.json` plus a sibling `annotations/` folder), the in-memory TypeScript types, PDF marks, stored consolidation alignment, annotation state/finished flags, and the load → normalize → edit → prune → serialize lifecycle that keeps a hand-edited JSON safe. |
+| **[Operations](Operations-Build-Release)** | Building the desktop installers, unit/integration/e2e testing (Vitest, React Testing Library, Playwright), CI, release packaging gated on the integration/e2e suite, and how these wiki pages are kept in sync. See also [Electron Main Process and IPC](Operations-Electron-Shell) for the desktop shell, and [Testing Strategy](testing) for the test architecture. |
 
 ## How this wiki is maintained
 
 **Do not treat this wiki as the original.** These pages live in
 [`openwiki/`](https://github.com/Gram21/SaiLoR/tree/main/openwiki) in the main repository and are
-mirrored here by a GitHub Action; the folder is the source of truth, and publishing *replaces* the
-wiki rather than merging into it.
+mirrored to the GitHub wiki by a GitHub Action; the folder is the source of truth, and publishing
+*replaces* the wiki rather than merging into it.
 
-Editing a page here is still fine: a second Action imports wiki edits back into `openwiki/` and
-commits them to `main`, so the two do not drift. See
-[Operations → Wiki sync](operations#wiki-sync) for the mechanics — including
-why the two Actions cannot trigger each other in a loop.
+Editing a page on the wiki is still fine: a second Action imports wiki edits back into `openwiki/`
+and commits them to `main`, so the two do not drift. See
+[Operations → Wiki sync](Operations-Build-Release#wiki-sync-mechanics) for the mechanics — including the three
+independent loop-prevention guards that stop the two Actions triggering each other forever, and the
+shared `concurrency: wiki-sync` group that keeps them from racing on the same wiki.
