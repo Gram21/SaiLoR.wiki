@@ -40,7 +40,11 @@ mirrored to the GitHub wiki by a GitHub Action; the folder is the source of trut
 *replaces* the wiki rather than merging into it.
 
 Editing a page on the wiki is still fine: a second Action imports wiki edits back into `openwiki/`
-and commits them to `main`, so the two do not drift. See
-[Operations → Wiki sync](Operations-Build-Release#wiki-sync-mechanics) for the mechanics — including the three
-independent loop-prevention guards that stop the two Actions triggering each other forever, and the
-shared `concurrency: wiki-sync` group that keeps them from racing on the same wiki.
+and commits them to `main`, so the two do not drift. A third, `openwiki.yml`, regenerates these
+pages from the code on a weekly Monday 06:00 UTC schedule (and on demand via `workflow_dispatch`),
+delegating the update to the `ardoco/actions` reusable OpenWiki workflow rather than running the
+steps inline. See [Operations → Wiki sync](Operations-Build-Release#wiki-sync-mechanics) for
+the mechanics — including the three independent loop-prevention guards that stop the two sync
+Actions triggering each other forever: the shared `concurrency: wiki-sync` group (so the two
+directions never run at once), a `[wiki-sync]` commit-message guard on publish, and a
+`github-actions[bot]` sender guard on import.
