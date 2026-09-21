@@ -259,12 +259,22 @@ walker itself throws on a surprise in a hand-edited file, the paper gets a singl
 `type` issue (`"Could not validate this paper's annotations: …"`) rather than
 taking the app down — a validation run must never crash over a hand-edited file.
 
-`ValidationDialog.tsx` surfaces the result: issues grouped by paper (in the
-order `validateProject` walked), each clickable to jump to the paper and — when
-the issue names a field — scroll the annotation panel to that field and flash it
-via `canonicalPath`. Unannotated papers are listed below as a plain "not started
-yet" checklist. A paper with no issues shows "No problems", and the dialog notes
-that yes/no fields always count as answered.
+`ValidationDialog.tsx` splits the result into three sections rather than one
+flat list, because the flat list made it hard to find the open paper's own
+issues among every other paper's. **Current paper** is always expanded and
+shows the open paper's issues (or "No problems"); **Other papers** and **Not
+started yet** default to collapsed, each independently expandable by clicking
+its header, with "Other papers" naming the combined problem count across those
+papers. Both of the latter two carry their own paper-title filter (with a
+case-sensitive toggle, mirroring the paper list's own search) and, inside
+"Other papers", each paper is itself collapsed to its title and problem count
+until clicked. Clicking a paper's jump control selects it without closing the
+dialog — every paper jumped to this way is recorded in a browser-style history
+stack with back/forward controls — while clicking an issue itself selects the
+paper, scrolls the annotation panel to that field and flashes it via
+`canonicalPath` (now for 4 seconds, up from the original 1.5), and closes the
+dialog. A paper with no issues shows "No problems", and the dialog notes that
+yes/no fields always count as answered.
 
 ### Emptiness
 
