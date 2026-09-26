@@ -133,6 +133,8 @@ The integration tests in `src/test/integration/`:
 | `discard.integration.test.tsx` | Discarding an uncommitted field-level change back to its last-committed value (`writeWorking`, not `commit`) |
 | `pdfReadingPosition.integration.test.tsx` | "Continue where you left off" — reopening lands on the same paper/page |
 | `screeningImport.integration.test.tsx` | Screening include/exclude decisions → "New from screening…" import flow |
+| `fetchPolicy.integration.test.tsx` | Background-fetch safety guard against a repo whose own config names a fetch command (`core.sshCommand`, `credential.helper`, `include.path`, …) — tested against real `git config --get-regexp` |
+| `stashOps.integration.test.tsx` | `pushStash`/`restoreStash`/`dropStash`/`branchFromStash` and the branch-switch carry-over against real git — a stash that no longer fits rolls all the way back, never leaving conflict markers |
 
 ### Tier 3 — Playwright / Electron e2e
 
@@ -270,9 +272,18 @@ Pure-logic tests of the data model. Fixtures are built through the real load
 path (`loadProject` / `serializeProject`), not hand-assembled `Project` objects,
 so every input is exactly as schema-normalized as a real file would be. Cover:
 schema resolution (defaults, path ids, duplicate sibling names, enum options,
-`max < min` rejection, `required` defaults), `normalizeTree` / `pruneTree` /
-`canAdd` / `canRemove`, round-trip (`loadProject` → `serializeProject`),
-validation (`ProjectLoadError`), and PDF-mark/metadata/text helpers.
+`max < min` rejection, `required` defaults, `visibleIf` conditional-visibility
+resolution — bare-name, absolute-path, nested `all`/`any` groups, equals
+filtering, cross-branch/ancestor reads), `isFieldVisible` (fail-open semantics,
+per-instance repeatable reads), `normalizeTree` / `pruneTree` / `canAdd` /
+`canRemove`, `loadProject` input validation (`ProjectLoadError`), `loadProject` →
+`serializeProject` round-trip, `Paper.finished` (a human declaration, not
+derived), `Paper.aiUsage` (AI-use disclosure), `config.ai` (AI opt-out),
+`config.reviewers` / `Paper.reviews` (multi-reviewer skeleton, per-reviewer
+normalization, deterministic serialization), `Paper.equal`, screening,
+`Project.provenance` / `Project.protocol` / `Project.schemaInfo` (degrade
+field-by-field rather than all-or-nothing), and a regression for hand-edited
+primitive instances the loader must not crash on.
 
 ```ts
 // src/model/model.test.ts — representative schema-resolution + round-trip test
@@ -347,8 +358,9 @@ files cover the nontrivial decision logic the components export:
   not "1 field") and `isProjectOwnPath`.
 - `PdfViewer.test.ts` — `destinationPoint` (XYZ/FitH/FitV/FitR destination
   parsing), `markVerticallyVisible`, `dedupeOverlappingRects`.
-- `PapersEditor.test.ts` — `duplicatePaperIds` (trimmed, case-sensitive, empty
-  ids not flagged).
+- `PapersEditor.test.ts` — `duplicatePaperIds` (trimmed, case-insensitive, empty
+  ids not flagged; case-insensitive because both land in one folder on a
+  case-insensitive checkout and `validateDraft` refuses them at save time).
 - Plus `ConsolidationDialog`, `ConsolidationVerdicts`, `GitMergeDialog`,
   `AgreementDialog`, `NodeName`, `Toolbar`, and `PaperList` performance /
   completeness / finished variants.
