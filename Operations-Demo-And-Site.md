@@ -43,7 +43,7 @@ contains them, and the file names must match `DEMO_PDF_FILES` in `src/demo/proje
   `_site/demo/`, and runs `scripts/check-site-links.js` on the result. It runs locally as `make ci-pages`;
   `npm run check:site` runs only the link check.
 - `.github/workflows/pages.yml` runs that script and deploys `_site` with the GitHub Actions Pages
-  actions. It triggers on pushes to `main` and `release/2.0.0` and on manual dispatch. A deployment in
+  actions. It triggers on pushes to `main` and on manual dispatch. A deployment in
   progress is never cancelled (`concurrency: pages`).
 - The Pages source must be set to GitHub Actions once in the repository settings, and the
   `github-pages` environment must allow the deploying branch.

@@ -461,8 +461,8 @@ the floors.
 ```yaml
 # .github/workflows/ci.yml
 on:
-  push: { branches: [main, 'release/**'], paths-ignore: ['technical-report/**'] }
-  pull_request: { paths-ignore: ['technical-report/**'] }
+  push: { branches: [main, 'release/**'], paths-ignore: ['technical-report/**', 'openwiki/**', 'user-guide/**', …] }
+  pull_request: { paths-ignore: ['technical-report/**', 'openwiki/**', 'user-guide/**', …] }
   workflow_dispatch:
 concurrency: { group: "…-${{ github.ref }}", cancel-in-progress: true }
 ```
@@ -537,7 +537,7 @@ the tag points at.
 | Platform seam (`src/platform/*`) | `npm test` (`tauri.test.ts`, `desktop.test.ts`, `recents.test.ts`) |
 | Rust shell (`src-tauri/*`) | `make test-rust` **and** `make lint` (fmt + clippy `-D warnings`) |
 | `slr-file://` protocol, PDF serving, authz (`protocol.rs`, `pdf.rs`, `authz.rs`) | `cargo test`, then `make probe` and the probe run — the only tier that exercises the real WebView path |
-| Diagrams (`src/model/diagram*.ts`, `DiagramView.tsx`) | `npm test` — `diagram.test.ts` parses every chart type's SVG with `DOMParser`; `vectorPdf.test.ts` checks the vector PDF structure and xref offsets; `resultSettings.test.ts` checks saved-settings validation; `DiagramView.test.tsx` covers tabs, live title and save (see [diagrams](Workflows-Diagrams)) |
+| Diagrams (`src/model/diagram*.ts`, `DiagramView.tsx`) | `npm test` — `diagram.test.ts` parses every chart type's SVG with `DOMParser`; `vectorPdf.test.ts` checks the vector PDF structure, xref offsets, the WinAnsi set of the built-in faces and the embedded font with its ToUnicode map; `ttf.test.ts` checks the TrueType parser and subsetter; `resultSettings.test.ts` checks saved-settings validation; `DiagramView.test.tsx` covers tabs, live title and save (see [diagrams](Workflows-Diagrams)) |
 | Scenario definitions (`samples/git-scenarios/*`) | `npm run test:integration` (the `gitScenarios` suite) and `npm run scenario -- readme` if the list changed |
 | Wiki pages (`openwiki/`, `user-guide/`) | `npm run check:wiki` |
 | Project site or demo (`site/`, `src/demo/*`) | `npm run check:site`, `make ci-pages` |
