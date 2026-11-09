@@ -28,7 +28,8 @@ my-review/
 ```
 
 A **screening** project names these `screening-consolidated.json` / `screening-<n>.json` instead —
-same layout, distinguishable at a glance from an annotation project's files.
+same layout, distinguishable at a glance from an annotation project's files. The name `feedback`
+is reserved inside `annotations/` for AI schema-feedback files, never paper data.
 
 Per-paper, per-reviewer files are created lazily — only once that reviewer has actually written
 something for that paper — and deleted again if the tree becomes empty. This exists because a
@@ -39,148 +40,204 @@ old single-file shape opens and continues to work as before — it is migrated t
 automatically on the next save, with no explicit "migrate" step.** See
 [Data Model](Concepts-Data-Model) for the full shape and migration mechanics.
 
-## SaiLoR is Electron-desktop-only
+## SaiLoR is a Tauri 2 desktop app — the web build runs only the demo
 
-**The browser/web build has been discontinued.** SaiLoR used to also ship as a static web SPA
-(File System Access API or download fallback) and as a Docker self-hosted deployment. Both are
-gone as real ways to use the app: the web build still technically compiles (kept only so the
-CI/typecheck pipeline and Vite build still pass), but at runtime it shows a "SaiLoR for the web has
-been discontinued — use the desktop app" message and blocks all project-opening UI before any file
-picker or project state can be reached (`src/App.tsx`'s `isElectron()` gate). Docker self-hosting
-serves that same static build, so it no longer does anything useful either. See
-[Architecture](architecture) for what this removed (`src/platform/browser.ts`,
-`src/platform/idb.ts`, the `?project=<url>` loader) and why.
+The desktop app is the only way to open real projects. At startup `src/App.tsx` checks `isTauri()`
+(`'__TAURI_INTERNALS__' in window`, from `src/platform/adapter.ts`). Outside the Tauri shell, the
+normal web build shows only a notice that the web version is discontinued. It blocks every
+project-opening UI before any file picker or project state is reached. `npm run dev` and `make web`
+show only that screen. They exist so the Vite build, the typecheck and the unit tests keep running.
 
-The **desktop app (Electron)** — local files, native Open/Save dialogs, custom `slr-file://`
-protocol for PDF loading, and full git integration — is the only supported way to use SaiLoR now.
-`npm run dev` (the plain web dev server) shows only the discontinuation screen and nothing else;
-Electron dev is the only usable way to run the app.
+The online demo is the one exception. `npm run build:demo` sets the compile-time constant `DEMO_MODE`
+(`src/demo/mode.ts`). `getPlatform()` then returns `createDemoAdapter()` (in-memory project, bundled
+demo PDFs) in place of the inert `createUnsupportedAdapter()`. See
+[Online Demo and Project Site](Operations-Demo-And-Site) and [Architecture](architecture) for the
+`PlatformAdapter` seam.
+
+Everything that touches the real machine lives in the **Rust shell** (`src-tauri/`): file
+open/save with authorization, the `slr-file://` scheme that streams PDFs to the renderer,
+native dialogs, git plumbing, LLM and local-model backend calls, and the native self-updater.
+
+The desktop dev loop is **`make dev`** (`npx tauri dev`) — it starts the Vite renderer on
+`localhost:5173` (the `devUrl` in `src-tauri/tauri.conf.json`) and the Rust shell together with
+hot reload. There is no separate Electron dev command anymore.
 
 ## Tech Stack
 
 | Layer | Technology |
 |---|---|
-| UI framework | React 19 + TypeScript |
-| State management | Zustand + immer middleware |
+| UI framework | React 19 + TypeScript 5.7 |
+| State management | Zustand 5 + immer middleware |
 | Validation | Zod |
-| PDF rendering | react-pdf (pdf.js) |
-| Desktop shell | Electron 43 |
-| Build tool | Vite 6 (with vite-plugin-electron) |
-| Testing | Vitest 3 + jsdom; Playwright for e2e |
+| PDF rendering | react-pdf 9 (pdf.js) in the renderer; lopdf in the Rust shell for burning marks into export PDFs |
+| Desktop shell | Tauri 2 — Rust `sailor` crate in `src-tauri/` (command modules per domain) |
+| Renderer ↔ shell bridge | `SlrBridge` interface (`src/platform/bridge.ts`) mapped to Tauri `invoke` commands (`src/platform/tauri.ts`) |
+| Build tool | Vite 6 (renderer only; the shell is built by Cargo/Tauri) |
+| Testing | Vitest 3 + jsdom (unit + real-git integration), `cargo test` (Rust), tauri-driver probe e2e |
 
 ## Quick Commands
 
 ```bash
-npm install
+make setup            # install build prerequisites (Rust, Node, system libraries), asks first
+make install          # npm ci
 
-# Electron dev (desktop) — the only usable way to run the app for real review work:
-npm run dev:electron
+make dev              # desktop dev loop: npx tauri dev (renderer on http://localhost:5173)
+make web              # renderer only in a browser — shows the discontinuation screen only (demo build: npm run build:demo)
+make build            # release installer for this OS (npx tauri build)
+make build-debug      # debug app without installer bundles (--no-bundle)
 
-# Web dev server — NOT a usable deployment: it renders the discontinuation
-# screen and nothing else. Useful only if you're iterating on that screen
-# itself or on code shared with the Electron renderer.
-npm run dev
-# → http://localhost:5173
+make test             # npm test (renderer unit) + cargo test --manifest-path src-tauri/Cargo.toml
+npm run test:integration  # real-git integration suite (vitest.integration.config.ts); slow
+make check            # typecheck + cargo lint (fmt --check, clippy -D warnings) + make test
 
-# Build static SPA into dist/ (kept only for CI/typecheck; not a supported deployment):
-npm run build
+make probe            # build the CI probe app (--no-bundle --features probe --config tauri.probe.conf.json)
+node --test e2e/probe.test.mjs   # drive the probe binary via tauri-driver (after make probe)
 
-# Build desktop installers into release/:
-npm run build:electron
-
-# Unit tests (model: schema, normalize, prune, round-trip):
-npm test
-
-# Integration tests (spin up real scratch git repos; slow, gated before release):
-npm run test:integration
-
-# End-to-end tests (real Electron; builds first, gated before release):
-npm run test:e2e
-
-# Type check only:
-npm run typecheck
+make docker-linux     # build Linux bundles (AppImage, deb, rpm) in Docker
 ```
 
-`scripts/ci.sh` chains the provider-agnostic CI pipeline (install → typecheck → wiki-link check →
-test → build). `scripts/build-electron.sh` packages the desktop app for the host OS. See
+npm scripts that matter directly: `npm test` (Vitest unit run), `npm run test:integration`,
+`npm run typecheck`, `npm run check:wiki` (wiki link check), `npm run check:site` (site link check), and `npm run scenario`
+(the git-scenario fixture CLI in `samples/git-scenarios/`).
+
+`scripts/ci.sh` is the single source of truth for "does the app build and pass its checks":
+install → typecheck → wiki-link check → site-link check → unit tests with coverage → integration tests → `npm run build` → a guard that the normal build holds no demo data.
+Run it locally with `./scripts/ci.sh` (`SKIP_INSTALL=1` to skip the install step). See
 [Build, CI, and Release](Operations-Build-Release) for the full pipeline, GitHub Actions
-workflows, Docker-based builds, and release signing.
+workflows, and Docker-based builds; `docs/tauri-migration.md` documents release-signing setup.
+
+## How a call crosses the seam
+
+```mermaid
+sequenceDiagram
+    participant UI as React renderer
+    participant Store as Zustand store
+    participant Adapter as PlatformAdapter
+    participant Rust as Rust shell
+    UI->>Store: edit field, save, git, LLM
+    Store->>Adapter: call through the seam
+    Adapter->>Rust: invoke command e.g. project_save
+    Rust-->>Adapter: JSON result
+    Adapter-->>Store: typed result
+    Store-->>UI: state update
+    UI->>Rust: PDF requests as slr-file URLs
+    Rust-->>UI: PDF bytes with Range support
+```
+
+*The renderer never touches the filesystem directly: state changes flow through the
+`PlatformAdapter` seam into Tauri commands handled by the Rust shell, and PDFs stream back
+over the custom `slr-file://` scheme.*
 
 ## Repository Layout
 
 ```
-├── electron/              Electron main process + preload
-│   ├── main.ts            IPC handlers (open, openPath, save, saveAs, setDir, llm:*, git:* incl. mergeBegin/logBegin/logDiff/discardFile/branchDelete/lastCommitMessage, native update:* incl. Ed25519 feed-signature verification), slr-file:// protocol, window/menu setup, window-state persistence, sandbox: true
-│   └── preload.ts         contextBridge → window.slr API (openProject, openPath, save, saveAs, git*, …)
-├── src/
-│   ├── model/              Domain model (pure, unit-tested)
-│   │   ├── schema.ts      AnnotationDef/ResolvedDef types, zod schemas, resolveSchema
-│   │   ├── annotations.ts AnnotationValueTree, normalize/prune/init/add/remove helpers
-│   │   ├── project.ts     loadProject / serializeProject / splitProjectFiles / isLegacyProjectShape, Paper/Project types, deepEqualJson
-│   │   ├── annotationState.ts  5-state annotation vocabulary (untouched/partial/complete/finished/flagged), filter buckets, completenessApplies (project-only gate), finishCheckboxLabel (seat-aware checkbox name)
-│   │   ├── alignment.ts   StoredAlignment — persisted consolidation entry-matching mapping, alignedReviews projection
-│   │   ├── refPreview.ts  detectEntryBox — SumatraPDF-style fit of a hover-preview crop to the destination's own entry (pure, unit-tested)
-│   │   ├── pdfMarks.ts    PdfMark type, sortMarksForCycling (column-then-y), cross-page groupId deduplication
-│   │   ├── pdfExport.ts   Pure coordinate math for burning marks into real PDF annotations
-│   │   ├── pdfMeta.ts     Best-effort title/author/abstract extraction from a PDF (metadata, then layout heuristic)
-│   │   ├── validate.ts    Checks annotated papers (required / type / enum / cardinality); unannotated papers are skipped, not flagged
-│   │   ├── linkify.ts     Splits free text into plain-text and URL segments for rendering clickable links in descriptions
-│   │   ├── version.ts     Update check against the GitHub releases API (silent while the repo is private); the win/linux in-app self-updater (electron-updater) hangs off this check. Also `NEW_ISSUE_URL`, where the Help dialog's and start screen's "Report a bug" links open
-│   │   ├── updateSignature.ts  Ed25519 verification of the electron-updater feed (`latest.yml`/`latest-linux.yml`) before a native update is downloaded — the release workflow signs each feed with `scripts/sign-release.cjs`; imported by `electron/main.ts`
-│   │   └── model.test.ts  Vitest unit tests for the model
-│   ├── screening/          Screening mode: derived schema, pure logic (unit-tested)
-│   │   ├── schema.ts      The derived two-node (Decision/Reason) schema; isScreening()
-│   │   ├── status.ts      screeningStatus/screeningReason — the tri-state read of a decision tree
-│   │   ├── counts.ts      screeningCounts (PRISMA-style totals + per-reason breakdown), pendingUnanimous
-│   │   └── validate.ts    screeningIssues — the two cross-field validation rules screening needs
-│   ├── git/                Git support — pure logic; the plumbing (electron/main.ts) and UI stay thin
-│   │   ├── types.ts       Shared shapes crossing the platform seam: GitRun, GitStatus, PullStart/MergeStart, GitBranch (with `remote`), CommitRecord, GitPlatform, …
-│   │   ├── url.ts         validateGitUrl / validateClonePath / repoNameFromUrl — the security gate, imported by electron/main.ts
-│   │   ├── output.ts      parsePorcelain / parseGitLog / capDiff / gitErrorText — turning what git printed into data
-│   │   ├── ref.ts         refProblem / isSafeRef — the security gate for ref names handed to git (a branch to merge, a revision to diff), imported by electron/main.ts
-│   │   ├── relpath.ts     relPathProblem / isSafeRelPath / annotationsRelDir — the security gate for paths written under a project's annotations/ folder
-│   │   ├── ownAnnotationPath.ts  ownAnnotationPathMatcher — does a path under annotations/ belong to *this* project or a sibling sharing the folder? (pure, unit-tested; imported by electron/main.ts for branch-switch/merge/Save-As guards)
-│   │   ├── concurrentRead.ts  readAllConcurrently — concurrent one-per-id reads preserving id→result mapping (extracted from readProjectText for testability; used by readProjectText, readProjectAtRevision)
-│   │   ├── deriveGitInfo.ts   deriveGitInfo — maps git:info's five concurrent git calls to their fields (extracted for testability)
-│   │   └── merge.ts       mergeProjects / applyResolutions — the field-level three-way merge
-│   ├── llm/                AI-assisted annotation — pure logic (providers, prompt, parse, paths, models)
-│   ├── consolidate/        Multi-reviewer consolidation — pure logic (align, apply, similarity, metrics, disagreements, unanimous, readiness)
-│   ├── platform/          Platform abstraction for file I/O, PDF loading, and git — Electron only now, see "SaiLoR is Electron-desktop-only" above
-│   │   ├── adapter.ts     PlatformAdapter interface + isElectron()
-│   │   ├── electron.ts    ElectronAdapter (IPC + slr-file://, recents, git incl. merge/log/discard-file/branch-delete, splits project text into project.json + annotations/ files on save)
-│   │   ├── unsupported.ts createUnsupportedAdapter — stands in for the platform outside Electron; a Proxy that answers the two pre-gate reads (kind, getRecents) for real and throws on everything else (a backstop — `App.tsx` blocks all project-opening UI before any of this is reachable)
-│   │   ├── pdfjs.ts       Single place configuring the pdf.js worker (viewer + extractor)
-│   │   ├── recents.ts     Recent-projects list in localStorage (max 5)
-│   │   └── index.ts       getPlatform() singleton (ElectronAdapter or createUnsupportedAdapter)
+├── src-tauri/                 The Tauri 2 shell — Rust crate "sailor"
+│   ├── src/main.rs            Plugin setup (single-instance, window-state, dialog, updater,
+│   │                          slr-os init script), slr-file:// protocol registration, and the
+│   │                          full command registry (generate_handler); probe_auto/probe_report
+│   │                          behind the `probe` feature
+│   ├── src/project.rs         project:* file handlers — thin authorized I/O; the actual split
+│   │                          writes/deletes for project.json + annotations/ files
+│   ├── src/annotations.rs     annotations:* (dir users, shared folder, move, split)
+│   ├── src/git.rs             git:* plumbing (~40 commands: clone/status/commit/push,
+│   │                          pull/merge/log/branch-switch begin-finish-abort triplets,
+│   │                          stash, commit_partial, discard_file); mirrors the renderer's
+│   │                          security validators (ref/path/url) in Rust
+│   ├── src/protocol.rs        slr-file:// serving — path authorization, Range support, 403 on escape
+│   ├── src/authz.rs           Session + path authorization (within, assert_not_symlink, stamps)
+│   ├── src/paths.rs           Repo-relative path resolution helpers shared by the modules
+│   ├── src/pdf.rs             pdf:* (pick/read/check_path/allow_path/embed_marks), text export
+│   ├── src/llm.rs             llm:* (configs, call, abort) — HTTP to LLM providers
+│   ├── src/ollama.rs          ollama:* (version/list/show/ps/pull/delete/manifest_size)
+│   ├── src/localruntime.rs    localruntime:* — managed llama.cpp install/start/stop for local models
+│   ├── src/webfetch.rs        web_fetch/web_abort for agent-mode web access
+│   ├── src/update.rs          update:* on tauri-plugin-updater (check/download/install)
+│   ├── src/close.rs           close guard: dirty-state intercept on quit/reload, app_set_dirty etc.
+│   ├── src/shell.rs           Window creation (the config window is create:false), menu, focus
+│   ├── src/hardware.rs        local_probe — hardware capability report for local models
+│   ├── src/feedback.rs        project_write_feedback / project_list_feedback (AI feedback files)
+│   ├── src/net.rs             Tiny local HTTP server used by the local runtime
+│   ├── tauri.conf.json        devUrl localhost:5173, frontendDist ../dist, updater endpoint +
+│   │                          minisign pubkey (requireSignedVersion)
+│   ├── tauri.probe.conf.json  Probe-build config (make probe)
+│   └── tauri.release.conf.json  Release-build overrides
+├── src/                       The React renderer
+│   ├── model/                 Domain model (pure, unit-tested)
+│   │   ├── schema.ts          AnnotationDef/ResolvedDef types, zod schemas, resolveSchema
+│   │   ├── annotations.ts     AnnotationValueTree, normalize/prune/init/add/remove helpers
+│   │   ├── project.ts         loadProject / serializeProject / splitProjectFiles /
+│   │   │                      isLegacyProjectShape / assembleLegacyProjectJson, Paper/Project
+│   │   ├── validate.ts        Checks annotated papers (required/type/enum/cardinality);
+│   │   │                      unannotated papers are skipped, not flagged
+│   │   ├── annotationState.ts 5-state annotation vocabulary, filter buckets, completenessApplies
+│   │   ├── alignment.ts       StoredAlignment — persisted consolidation entry-matching mapping
+│   │   ├── pdfMarks.ts / pdfExport.ts / pdfMeta.ts / pdfText.ts   PDF mark model, export math,
+│   │   │                                                      metadata/abstract extraction
+│   │   ├── schemaVersion.ts   Carries answers across schema renames between file versions
+│   │   ├── annotationsDir.ts  annotationsDirProblem, DEFAULT_ANNOTATIONS_DIR, feedback-path rules
+│   │   ├── version.ts         GitHub-releases update check (silent while the repo is private),
+│   │   │                      NEW_ISSUE_URL for "Report a bug" links
+│   │   └── …                  paperId, duplicates, references, refPreview, staleSave, …
+│   ├── screening/             Screening mode: derived schema, tri-state status, PRISMA counts
+│   ├── git/                   Git support — pure logic; the plumbing lives in src-tauri/src/git.rs
+│   │   ├── merge.ts           mergeProjects / applyResolutions — the field-level three-way merge
+│   │   ├── ref.ts / relpath.ts / url.ts / ownAnnotationPath.ts   Security gates on strings that
+│   │   │                      reach spawned git or file writes (mirrored in the Rust shell)
+│   │   ├── output.ts          parsePorcelain / parseGitLog / capDiff — parsing what git printed
+│   │   ├── changes.ts         Working-tree change analysis for the commit review
+│   │   ├── concurrentRead.ts / deriveGitInfo.ts   Parallel revision/status reads
+│   │   ├── fetchPolicy.ts / stash.ts / stashOps.ts / seatOwner.ts / repoSetup.ts / types.ts
+│   ├── llm/                   AI-assisted annotation — providers, prompt, parse, agent mode,
+│   │                          budget/cost, local catalogs, System One decision models
+│   ├── consolidate/           Multi-reviewer consolidation — align, apply, similarity, metrics,
+│   │                          disagreements, unanimous, readiness
+│   ├── platform/              The PlatformAdapter seam
+│   │   ├── adapter.ts         PlatformAdapter interface + isTauri()
+│   │   ├── bridge.ts          SlrBridge — the backend API type the adapter implements
+│   │   ├── tauri.ts           tauriBridge + TauriAdapter: maps channel:Name to snake_case
+│   │   │                      Tauri commands, reassembles split files on open (assembleProject, built on assemble.ts)
+│   │   ├── desktop.ts         DesktopAdapter: save baseline (lastWritten — writes only diffs,
+│   │   │                      withBaselineDropped for tree-rewriting git flows), recents
+│   │   ├── unsupported.ts     createUnsupportedAdapter — inert stand-in outside the desktop app
+│   │   ├── index.ts           getPlatform() singleton (TauriAdapter or unsupported adapter)
+│   │   ├── pdfjs.ts           Single place configuring the pdf.js worker
+│   │   ├── recents.ts         Recent-projects list in localStorage
+│   │   └── ollamaApi.ts / localRuntime.ts   Typed wrappers over the ollama/localruntime commands
 │   ├── state/
-│   │   ├── store.ts      Zustand + immer store (project, papers, save, annotations, undo/redo incl. PDF marks, theme, fontScale, pdfZoom, recents, reading position, help, native self-update progress on win/linux)
-│   │   ├── store.readingPosition.test.ts  "Continue where you left off" — reopening a project lands on the same paper, PDF page, and scroll offset within it (offsetFraction compat/clamp)
-│   │   ├── store.marks.test.ts  PDF mark mutations (addHighlight/setMarkComment/setMarkColor/removeMark) and their undo steps
-│   │   ├── editorStore.ts  Draft state for the project editor (schema tree + papers, relative PDF paths, validate/save)
-│   │   ├── gitStore.ts    Zustand + immer store for the clone flow, the commit/pull/push panel, the merge-branch/delete-branch prompts, the commit-history panel, and whole-file discard (reads store.ts one-way; store.ts never imports it)
-│   │   ├── aiStore.ts     Zustand store for the AI-assisted annotation flow (its own phase lifecycle; meets the main store only at `applyAiSuggestions`)
-│   │   └── settings.ts   Theme + font-scale persistence (localStorage), applyTheme/applyFontScale
-│   ├── components/        React UI (Toolbar, PaperList, PdfViewer, AnnotationPanel, Field, Screening*, Consolidation*, Git*, Ai*, LlmSettingsDialog, ModelPicker, …)
-│   ├── hooks/             useKeybindings, useAutosave, useExportTextMenu, useDirtyGuard, useElectronCloseGuard
-│   ├── clipboard.ts       copyText — clipboard write with legacy fallback, never throws
-│   ├── App.tsx            Component composition; `isElectron()` gate shows the web-discontinued notice and blocks all project-opening UI otherwise; welcome screen with recents, HelpDialog
-│   ├── main.tsx           React root (applies theme + font scale before render)
-│   └── styles/            index.css (full app styling), ai.css, editor.css, papers-editor.css, schema-editor.css, git.css
-├── e2e/                    Playwright e2e (openSaveProject, gitPush) — real Electron, gated on build
-├── samples/               Single-file example projects (auto-migrate to the split layout on first save)
-├── scripts/ci.sh          Provider-agnostic CI pipeline (install → typecheck → test → build)
-├── scripts/build-electron.sh  Provider-agnostic desktop build (electron-builder for the host OS)
-├── scripts/sign-release.cjs  Ed25519 signs the electron-updater feed for native self-update
-├── .github/workflows/     ci.yml, integration-tests.yml, release.yml, openwiki*.yml
-├── Dockerfile.electron    Debian image that runs electron-builder — Linux installers into ./release/
-├── docker-compose.dev.yml Builds the Dockerfile.electron image
-├── docs/                  In-depth authoring guide (annotation-schema.md) — the user-facing reference
-├── public/logo.svg        App logo — source of truth; also shown on the welcome screen
-├── build/icon.png         Generated from public/logo.svg (dock / packaged-bundle icon)
-├── vite.config.ts         Vite + vitest + electron plugin config
-├── vitest.integration.config.ts  Standalone config for the integration suite (separate from `npm test`)
-├── tsconfig*.json         TypeScript project references (app / node)
-└── package.json           Scripts, deps, electron-builder config
+│   │   ├── store.ts           Zustand + immer store (project, papers, save, annotations,
+│   │   │                      undo/redo incl. PDF marks, currentTree seat routing, update state)
+│   │   ├── gitStore.ts        Clone flow, commit/pull/push panel, merge/delete-branch prompts,
+│   │   │                      history panel, stash (reads store.ts one-way)
+│   │   ├── aiStore.ts         AI-assisted annotation flow (own phase lifecycle; meets the main
+│   │   │                      store only at applyAiSuggestions)
+│   │   ├── aiScreeningStore.ts  AI screening runs (screening-mode sibling of aiStore)
+│   │   ├── editorStore.ts     Draft state for the project editor (schema tree + papers)
+│   │   └── settings.ts        Theme + font-scale persistence
+│   ├── components/            React UI (Toolbar, PaperList, PdfViewer, AnnotationPanel, Field,
+│   │                          Screening*, Consolidation*, Git*, Ai*, LlmSettingsDialog, …)
+│   ├── hooks/                 useKeybindings, useAutosave, useCloseGuard, useDirtyGuard,
+│   │                          useConsolidationAlignment, useUpstreamPolling, useWindowTitle, …
+│   ├── test/integration/      Real-git integration suite (*.integration.test.tsx)
+│   ├── App.tsx                Component composition; the isTauri() gate shows the
+│   │                          web-discontinued notice (or the demo adapter in the demo build)
+│   └── styles/                index.css (full app styling), ai.css, editor.css, git.css, …
+├── e2e/                       Probe e2e: main.tsx (probe page), probe.test.mjs (tauri-driver)
+├── samples/                   Example projects (project.example.json, screening.example.json),
+│                              PDFs, and the git-scenario fixtures + `npm run scenario` CLI
+├── scripts/
+│   ├── ci.sh                  Provider-agnostic CI pipeline (the checks, in order)
+│   ├── setup.sh / setup.ps1   Build prerequisites installer (make setup)
+│   └── check-wiki-links.js    Wiki link check (npm run check:wiki)
+├── .github/workflows/         ci.yml, release.yml, technical-report.yml, openwiki*.yml, …
+├── Dockerfile.tauri-linux     Rust + Node image that builds Linux bundles (make docker-linux)
+├── Dockerfile.tauri-linux-gui Image that runs SaiLoR in a browser via the container GUI
+├── docker-compose.dev.yml     Compose for both Docker flows
+├── docs/                      annotation-schema.md (authoring guide), building.md,
+│                              tauri-migration.md (migration + release-signing setup)
+├── Makefile                   setup/install/dev/web/build/build-debug/probe/test/lint/check/…
+├── vite.config.ts             Vite + Vitest unit config (port 5173 strictPort, __APP_VERSION__)
+├── vitest.integration.config.ts  Standalone config for the integration suite
+└── package.json               Scripts, deps (Tauri API v2, React 19, react-pdf 9, …)
 ```
 
 ## Task Routing
@@ -191,24 +248,34 @@ Where to start for common change areas (wiki page → source entry points → ke
 |---|---|---|---|---|---|
 | Annotation field value / instance lifecycle | [Architecture](architecture) | `src/state/store.ts` | `setFieldValue`, `addInstance`, `removeInstance`, `currentTree` | `src/state/store.test.ts`, `src/state/store.reviewers.test.ts` | `npm test -- src/state/store.test.ts` |
 | PDF mark (highlight/note) + its undo step | [PDF Viewer and Marks](Workflows-PDF-Viewing) | `src/components/PdfViewer.tsx`, `src/state/store.ts`, `src/model/pdfMarks.ts` | `addHighlight`, `setMarkComment`, `removeMark`, `linkMarkToField` | `src/state/store.marks.test.ts`, `src/model/pdfMarks.test.ts` | `npm test -- src/state/store.marks.test.ts` |
-| "Continue where you left off" reading position | [PDF Viewer and Marks](Workflows-PDF-Viewing) | `src/components/PdfViewer.tsx`, `src/state/store.ts` | `noteReadingPosition`, `initialPdfPosition`, `offsetFraction`, `clearInitialPdfPosition` | `src/state/store.readingPosition.test.ts`, `src/test/integration/pdfReadingPosition.integration.test.tsx` | `npm test -- src/state/store.readingPosition.test.ts`; integration: `npm run test:integration` |
-| Schema resolution / model round-trip | [Annotation Schema and Validation](Concepts-Annotation-Schema), [Project Data Model](Concepts-Data-Model) | `src/model/schema.ts`, `src/model/project.ts`, `src/model/annotations.ts` | `resolveSchema`, `loadProject`, `serializeProject`, `splitProjectFiles`, `isLegacyProjectShape`, `normalizeTree` | `src/model/model.test.ts`, `src/model/split.test.ts` | `npm test -- src/model/model.test.ts` |
+| "Continue where you left off" reading position | [PDF Viewer and Marks](Workflows-PDF-Viewing) | `src/components/PdfViewer.tsx`, `src/state/store.ts` | `noteReadingPosition`, `initialPdfPosition`, `offsetFraction` | `src/state/store.readingPosition.test.ts`, `src/test/integration/pdfReadingPosition.integration.test.tsx` | `npm test -- src/state/store.readingPosition.test.ts` |
+| Schema resolution / model round-trip / split files | [Annotation Schema and Validation](Concepts-Annotation-Schema), [Project Data Model](Concepts-Data-Model) | `src/model/schema.ts`, `src/model/project.ts`, `src/model/annotations.ts` | `resolveSchema`, `loadProject`, `serializeProject`, `splitProjectFiles`, `isLegacyProjectShape`, `assembleLegacyProjectJson` | `src/model/model.test.ts`, `src/model/split.test.ts` | `npm test -- src/model/split.test.ts` |
 | Consolidation entry matching / alignment | [Multi-Reviewer Consolidation](Workflows-Consolidation) | `src/consolidate/align.ts`, `src/consolidate/apply.ts`, `src/state/store.ts` | `alignNode`, `alignableNodes`, `growConsolidated` | `src/consolidate/align.test.ts`, `src/consolidate/apply.test.ts` | `npm test -- src/consolidate` |
-| Git merge / three-way field merge | [Git Integration](Workflows-Git-Integration) | `src/git/merge.ts`, `src/git/changes.ts`, `src/state/gitStore.ts` | `mergeProjects`, `applyResolutions` | `src/git/merge.test.ts`, `src/state/gitStore.test.ts` | `npm test -- src/git/merge.test.ts` |
-| Git ref/path safety primitives | [Git Integration](Workflows-Git-Integration) | `src/git/ref.ts`, `src/git/relpath.ts`, `src/git/url.ts`, `src/git/ownAnnotationPath.ts` | `refProblem`, `relPathProblem`, `annotationsRelDir`, `validateGitUrl` | `src/git/ref.test.ts`, `src/git/relpath.test.ts`, `src/git/url.test.ts` | `npm test -- src/git/ref.test.ts src/git/relpath.test.ts` |
-| LLM annotation (AI-assisted pre-fill) | [AI-Assisted Annotation](Workflows-LLM-Annotation) | `src/llm/providers.ts`, `src/llm/prompt.ts`, `src/llm/parse.ts`, `src/state/aiStore.ts`, `src/state/store.ts` | `buildRequest`, `buildSystemPrompt`, `parseAnswer`, `applyAiSuggestions` | `src/llm/parse.test.ts`, `src/state/store.ai.test.ts`, `src/state/aiStore.models.test.ts` | `npm test -- src/llm src/state/store.ai.test.ts` |
-| Screening mode (Include/Exclude + reason) | [Screening Mode](Workflows-Screening) | `src/screening/schema.ts`, `src/screening/status.ts`, `src/screening/counts.ts`, `src/screening/validate.ts`, `src/state/store.ts` | `isScreening`, `screeningStatus`, `screeningCounts`, `screeningIssues` | `src/screening/counts.test.ts`, `src/screening/status.test.ts`, `src/state/store.screening.test.ts` | `npm test -- src/screening src/state/store.screening.test.ts` |
-| Platform adapter / file-IO / PDF-loading seam | [Architecture](architecture) | `src/platform/adapter.ts`, `src/platform/electron.ts`, `src/platform/index.ts`, `src/platform/unsupported.ts` | `PlatformAdapter`, `ElectronAdapter`, `createUnsupportedAdapter`, `getPlatform`, `isElectron` | `src/test/integration/*.integration.test.tsx` (mocks `getPlatform`) | `npm run typecheck` |
-| Electron IPC surface (main/preload/adapter) | [Electron Main Process and IPC](Operations-Electron-Shell) | `electron/main.ts`, `electron/preload.ts`, `src/platform/electron.ts` | `window.slr` bridge, `ipcMain` handlers (`project:*`, `pdf:*`, `git:*`, `llm:*`, `text:*`, `paths:*`, `update:*`) | `e2e/openSaveProject.spec.ts`, `e2e/gitPush.spec.ts` | `npm run test:e2e` |
-| Native self-update / signed release feed | [Electron Main Process and IPC](Operations-Electron-Shell), [Build, CI, and Release](Operations-Build-Release) | `src/model/updateSignature.ts`, `src/model/version.ts`, `electron/main.ts` | Ed25519 feed verification, `electron-updater` | `src/model/updateSignature.test.ts`, `src/model/version.test.ts` | `npm test -- src/model/updateSignature.test.ts src/model/version.test.ts` |
+| Git merge / three-way field merge | [Git Integration](Workflows-Git-Integration) | `src/git/merge.ts`, `src/state/gitStore.ts`, `src-tauri/src/git.rs` | `mergeProjects`, `applyResolutions`, `git_merge_begin/finish/abort` | `src/git/merge.test.ts`, `src/state/gitStore.test.ts` | `npm test -- src/git/merge.test.ts` |
+| Git ref/path/URL safety gates | [Git Integration](Workflows-Git-Integration) | `src/git/ref.ts`, `src/git/relpath.ts`, `src/git/url.ts`, `src/git/ownAnnotationPath.ts`, `src-tauri/src/git.rs` | `refProblem`, `relPathProblem`, `annotationsRelDir`, `validateGitUrl`, `ref_problem` (Rust mirror) | `src/git/ref.test.ts`, `src/git/relpath.test.ts`, `src/git/url.test.ts` | `npm test -- src/git/ref.test.ts src/git/relpath.test.ts` |
+| Shell & IPC surface (Tauri commands) | [Tauri Shell](Operations-Tauri-Shell) | `src-tauri/src/main.rs`, `src-tauri/src/shell.rs`, `src/platform/tauri.ts` | `generate_handler` registry, `tauriBridge`, `command` (channel→snake_case), `TauriAdapter` | `src/platform/tauri.test.ts` | `npm test -- src/platform/tauri.test.ts` |
+| `slr-file://` PDF protocol / path authorization | [Tauri Shell](Operations-Tauri-Shell) | `src-tauri/src/protocol.rs`, `src-tauri/src/authz.rs`, `src/platform/adapter.ts` | `protocol::serve`, `Session`, `PdfSource` | `cargo test` (protocol/authz modules) | `cargo test --manifest-path src-tauri/Cargo.toml` |
+| Native self-update (tauri-plugin-updater) | [Tauri Shell](Operations-Tauri-Shell), [Build, CI, and Release](Operations-Build-Release) | `src-tauri/src/update.rs`, `src/model/version.ts`, `src/state/store.ts` | `update_check/download/install`, `checkForNativeUpdate`, `checkForUpdate`, updater `pubkey`/`requireSignedVersion` | `src/model/version.test.ts`, `src/state/store.update.test.ts` | `npm test -- src/model/version.test.ts` |
+| Platform adapter seam / bridge | [Architecture](architecture) | `src/platform/adapter.ts`, `src/platform/bridge.ts`, `src/platform/tauri.ts`, `src/platform/desktop.ts`, `src/platform/index.ts`, `src/platform/unsupported.ts` | `PlatformAdapter`, `SlrBridge`, `TauriAdapter`, `DesktopAdapter`, `createUnsupportedAdapter`, `isTauri` | `src/platform/tauri.test.ts`, `src/platform/desktop.test.ts` | `npm run typecheck` |
+| LLM annotation (AI-assisted pre-fill) | [AI-Assisted Annotation](Workflows-LLM-Annotation) | `src/llm/providers.ts`, `src/llm/prompt.ts`, `src/llm/parse.ts`, `src/state/aiStore.ts`, `src-tauri/src/llm.rs` | `buildRequest`, `buildSystemPrompt`, `parseAnswer`, `applyAiSuggestions` | `src/llm/parse.test.ts`, `src/state/store.ai.test.ts` | `npm test -- src/llm src/state/store.ai.test.ts` |
+| Local models (Ollama / managed llama.cpp) | [Local Models](Workflows-Local-Models) | `src-tauri/src/ollama.rs`, `src-tauri/src/localruntime.rs`, `src/platform/ollamaApi.ts`, `src/llm/localCatalog.ts` | `ollama_pull`, `local_runtime`, `local_model_install` | `cargo test` (ollama/localruntime modules) | `cargo test --manifest-path src-tauri/Cargo.toml` |
+| Screening mode (Include/Exclude + reason) | [Screening Mode](Workflows-Screening) | `src/screening/schema.ts`, `src/screening/status.ts`, `src/screening/counts.ts`, `src/state/store.ts` | `isScreening`, `screeningStatus`, `screeningCounts`, `screeningIssues` | `src/screening/counts.test.ts`, `src/state/store.screening.test.ts` | `npm test -- src/screening` |
+| AI screening runs | [AI Screening](Workflows-AI-Screening) | `src/state/aiScreeningStore.ts`, `src/llm/screeningAi.ts`, `src/components/AiScreeningDialog.tsx` | `aiScreeningStore`, screening decision models | `src/state/aiScreeningStore.test.ts` | `npm test -- src/state/aiScreeningStore.test.ts` |
 | Project editor (schema tree + papers) | [Annotation Schema and Validation](Concepts-Annotation-Schema) | `src/state/editorStore.ts`, `src/components/ProjectEditor.tsx` | `editorStore`, `buildProjectJson` | `src/state/editorStore.test.ts` (+ siblings) | `npm test -- src/state/editorStore.test.ts` |
-| Build / CI / release / packaging | [Build, CI, and Release](Operations-Build-Release) | `scripts/ci.sh`, `scripts/build-electron.sh`, `vite.config.ts`, `package.json` | `build:electron`, electron-builder config | `e2e/` (release-gated) | `npm run typecheck && npm test` |
+| Knowledge graph view and exports | [Knowledge Graph View](Workflows-Knowledge-Graph) | `src/model/graph.ts`, `src/model/graphLayout.ts`, `src/model/graphQuery.ts`, `src/components/GraphView.tsx` | graph build, layout worker, depth and Cypher-subset queries, exports | `src/model/graph.test.ts`, `src/model/graphQuery.test.ts` | `npm test -- src/model/graph` |
+| Result view diagrams (bar, stacked, line, pie, heat map; SVG, PNG, PDF export) | [Result view diagrams](Workflows-Diagrams) | `src/model/diagram.ts`, `src/model/diagramSvg.ts`, `src/model/diagram.worker.ts`, `src/components/DiagramView.tsx`, `src/components/diagramExport.ts` | graph to counts, worker render, well-formed SVG, raster export | `src/model/diagram.test.ts`, `src/components/DiagramView.test.tsx` | `npm test -- src/model/diagram` |
+| Progressive loading of large projects | [Progressive Project Loading](Concepts-Progressive-Loading) | `src/state/store.ts`, `src/platform/tauri.ts`, `src/platform/projectJobs.ts` | `loadState`, `projectGeneration`, batch retry, worker jobs | `src/state/progressiveLoad.test.ts` | `npm test -- src/state/progressiveLoad.test.ts` |
+| Online demo and project site | [Online Demo and Project Site](Operations-Demo-And-Site) | `src/demo/`, `src/platform/demoAdapter.ts`, `site/`, `.github/workflows/pages.yml` | `DEMO_MODE`, `createDemoAdapter`, `npm run build:demo` | `src/demo/*.test.ts` | `npm test -- src/demo` |
+| Build / CI / release / packaging | [Build, CI, and Release](Operations-Build-Release) | `Makefile`, `scripts/ci.sh`, `.github/workflows/release.yml`, `src-tauri/tauri.conf.json` | `make build`, `make docker-linux`, tauri bundle targets | — | `./scripts/ci.sh` |
+| Test surface (unit / integration / Rust / e2e) | [Testing Strategy](testing) | `vite.config.ts`, `vitest.integration.config.ts`, `src/test/integration/`, `e2e/probe.test.mjs` | vitest `include`/`exclude`, `make test`, `make probe` | — | `npm test` then `npm run test:integration` |
 
 ## Where to Go Next
 
-- [Architecture](architecture) — the renderer/main process split, the `PlatformAdapter` seam,
-  the Zustand stores and undo/redo (incl. undoable PDF marks), the component tree, multi-reviewer
-  consolidation with stored alignment, and how the build is wired.
+- [Architecture](architecture) — the renderer/shell split, the `PlatformAdapter` seam, the
+  Zustand stores and undo/redo (incl. undoable PDF marks), the component tree, multi-reviewer
+  consolidation with stored alignment, and why the web build is discontinued.
+- [Tauri Shell](Operations-Tauri-Shell) — the Rust command registry, the `slr-file://`
+  protocol, path authorization, window/menu setup, and the native self-update feed.
 - [Annotation Schema and Validation](Concepts-Annotation-Schema) — `AnnotationDef`/`ResolvedDef`
   types, zod schemas, `resolveSchema`, field types, cardinality, and validation rules.
 - [Project Data Model](Concepts-Data-Model) — the on-disk `project.json` + `annotations/`
@@ -219,12 +286,17 @@ Where to start for common change areas (wiki page → source entry points → ke
   field-level three-way merge, and the security gates.
 - [AI-Assisted Annotation](Workflows-LLM-Annotation) — the provider abstraction, prompt
   construction, response parsing, and API-key security.
+- [Local Models](Workflows-Local-Models) — Ollama integration and the managed llama.cpp
+  runtime for local decision models.
 - [PDF Viewer and Marks](Workflows-PDF-Viewing) — react-pdf rendering, text-selection capture,
   highlights/notes, mark export, and reading-position persistence.
 - [Screening Mode](Workflows-Screening) — the derived Decision/Reason schema, tri-state
   status, PRISMA-style counts, and the screening UI.
-- [Electron Main Process and IPC](Operations-Electron-Shell) — the main process, preload bridge,
-  `slr-file://` protocol, IPC handler groups, and the signed self-update feed.
-- [Build, CI, and Release](Operations-Build-Release) — the Vite + electron-builder pipeline,
-  CI, release packaging, and Docker-based builds.
-- [Testing Strategy](testing) — Vitest unit tests, the integration suite, and Playwright e2e.
+- [Build, CI, and Release](Operations-Build-Release) — the Makefile targets, CI script,
+  release packaging, and Docker-based builds.
+- [Knowledge Graph](Workflows-Knowledge-Graph) — the graph view of papers and annotations, its layout, and its exports.
+- [Result view diagrams](Workflows-Diagrams) — the Diagrams tab: worker pipeline, settings and SVG, PNG and PDF export.
+- [Progressive Loading](Concepts-Progressive-Loading) — how large projects load in stages and which features wait for the full load.
+- [Online Demo and Project Site](Operations-Demo-And-Site) — the `DEMO_MODE` build, the in-memory demo adapter, the two demo links, and the Pages deployment.
+- [Testing Strategy](testing) — Vitest unit tests, the real-git integration suite, Rust unit
+  tests, and the tauri-driver probe e2e.

@@ -11,6 +11,31 @@ Reach it from the start screen (**New annotation JSON…** / **Edit annotation J
   <img src="screenshots/project-editor-schema.png" alt="The project editor: location, title, screening toggle, reviewer count, the review protocol section, and the schema tree with a visibility button on every row" width="900">
 </p>
 
+## Tabs and preview
+
+The editor shows its sections in four tabs below the JSON file location:
+
+| Tab | Content |
+| --- | --- |
+| **Schema** | The schema info and the schema tree, or the exclusion reasons for a screening project. |
+| **Papers** | The paper list. |
+| **Settings** | The annotations folder, title, reviewers, AI options, PDF folder, protocol, AI prompt and strict mode. |
+| **Preview** | The annotation form for the current draft schema. |
+
+Click a tab to open it. You can also use the arrow keys, **Home** and **End** in the tab row.
+A change of tab keeps your draft as it is. It does not save the draft.
+If an issue names a paper, click the issue to open the **Papers** tab at that paper.
+
+Use the **Preview** tab to try the schema before you save it:
+
+1. Select a sample paper in **Sample paper**. The preview starts with the first paper.
+2. Fill in the form. Conditions, added entries and validation hints work as in the annotation panel.
+3. Leave the tab to discard your answers.
+
+The preview does not save your answers. It does not change the project, the undo history or Git.
+If the draft schema has a problem, the tab lists the problems instead of the form.
+A screening project has no **Preview** tab.
+
 ## Where the JSON lives
 
 The location is chosen up front and shown at the top; use **Change…** to move it later — this
@@ -114,6 +139,57 @@ independently by that many people — each sees only their own answers. On top o
 project always gets one extra **Consolidation** role. "2 reviewers" means two independent passes plus
 a consolidation pass. See [Working with several reviewers](Guide-Multi-Reviewer) for the full workflow.
 
+## Project settings
+
+The **Settings** tab holds the options that apply to the whole project.
+
+<p align="center">
+  <img src="screenshots/project-editor-settings.png" alt="The Settings tab: annotations folder, project title, screening, reviewers, AI, AI seat, finishing, metadata corrections, PDF folder with the Crossref option, and the review protocol" width="900">
+</p>
+
+| Setting | What it does |
+| --- | --- |
+| **AI** | **Allow AI-assisted annotation** shows the **AI** toolbar button. |
+| **AI seat** | The AI takes the last reviewer seat. This option needs AI and at least 2 reviewers. |
+| **Finishing** | Reviewers tick **Annotation finished** to mark a paper as done. |
+| **Metadata corrections** | **On** lets reviewers correct the title, authors, year and DOI of a paper. |
+| **PDF folder** | A folder in the project folder. SaiLoR scans it for new PDF files. Leave it empty to turn off the scan. |
+| **Look up metadata on Crossref** | Off by default. If on, SaiLoR sends the DOI of a new PDF to `api.crossref.org`. |
+
+With **Metadata corrections** set to **Off (read-only)**, reviewers cannot change paper metadata.
+With **On**, SaiLoR stores each correction in the annotation files of that reviewer seat.
+See [Correcting paper metadata](Guide-Getting-Started#correcting-paper-metadata).
+
+The PDF folder must be inside the project folder. SaiLoR refuses a folder outside it.
+See [Adding new PDFs from a folder](Guide-Getting-Started#adding-new-pdfs-from-a-folder).
+
+## Strict mode
+
+Strict mode gives each person a fixed list of papers and a fixed seat for each paper.
+Consolidation of a paper opens when every assigned person has finished the paper.
+The **Strict mode** section is at the end of the **Settings** tab. It starts collapsed.
+
+<p align="center">
+  <img src="screenshots/project-editor-strict.png" alt="The Strict mode section: the Use strict mode checkbox, two persons with their assigned and finished counts, and the assignments table with one reviewer selector per seat" width="900">
+</p>
+
+To set up strict mode:
+
+1. Open the **Strict mode** section.
+2. Tick **Use strict mode**.
+3. Click **Add person** once for each person. Type a name for each person.
+4. Set **Persons per paper**.
+5. Click **Assign papers without persons**. SaiLoR assigns persons in turn and skips the AI seat.
+6. Change single assignments in the table if necessary.
+7. Save the project.
+
+Each person row shows how many papers the person has assigned and finished.
+SaiLoR locks the selector of a finished assignment. Click **Reopen** to remove the finished flag.
+You cannot remove a person or change an assignment while it has finished work.
+See [Strict mode](Guide-Multi-Reviewer#strict-mode) for the work with a strict project.
+
+Warning: Strict mode is a workflow aid, not security. Anyone can pick a different person or edit the files.
+
 ## Screening instead of annotation
 
 Tick **This is a screening project** to replace the schema-building section with a short, ordered list
@@ -157,15 +233,44 @@ opens on its own the first time a reviewer loads a project that has one — clos
 The section starts collapsed unless the project already has a protocol recorded, so an existing one is
 never hidden behind a disclosure you'd have to know to open.
 
+## The AI prompt
+
+The **AI prompt** section in the Settings tab changes the text that the AI receives.
+The section is optional and starts collapsed. It opens on its own if the project has an override.
+Screening projects do not show this section.
+
+You can change three parts of the prompt:
+
+| Part | What it does | Limit |
+| --- | --- | --- |
+| **Role** | Replaces the opening sentence of the prompt. | 1000 characters |
+| **Additional examples** | Adds your examples as a quoted block before the rules. | 8000 characters |
+| **Field help** | Replaces the description of one field in the prompt. | 2000 characters per field |
+
+To change a part of the prompt:
+
+1. Open the **Settings** tab.
+2. Open the **AI prompt** section.
+3. Type your text in the box for that part.
+4. Save the project.
+
+An empty box means the built-in text. The editor shows the built-in role below the role box.
+Each field help box shows the field description as its built-in text.
+To go back to the built-in text, click **Reset to default** next to the box.
+
+If you rename or remove a field, its help stays under the old path.
+The section lists this help as a problem. Click **Remove** to delete it.
+
+Overrides never change the rules, the quote rules, or the output format.
+If a run uses overrides, the AI usage record shows a prompt version that ends in `overrides-` and a short hash.
+The judge prompt uses the field help only.
+
+Caution: A project file with an override over its limit does not open. Shorten the text in the JSON file to open it.
+
 ## Provenance
 
 When a project was built via **New from screening…**, the editor shows a read-only note recording
-where it came from:
-
-<p align="center">
-  <img src="screenshots/project-editor-schema.png" alt="The 'Imported from' provenance note in the project editor" width="900">
-</p>
-
+where it came from.
 The source project's name, the date it was imported, and how many papers were carried over versus left
 behind. It's a durable record, not a setting — there's nothing to edit here, only to read. See
 [Screening](Guide-Screening#starting-the-next-phase-from-a-screening-project).
