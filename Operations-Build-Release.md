@@ -200,7 +200,11 @@ The jobs:
    GitHub release notes rendered to markdown as the description, GPL-3.0-only
    license, and an `isIdenticalTo` related identifier. New versions start from
    the previous version's files (which are deleted and replaced), and publishing
-   on Zenodo is permanent.
+   on Zenodo is permanent. Zenodo can answer a call with a 504 although the work
+   went through, so the job retries the new-version call three times and then
+   reuses an existing unpublished draft of the concept record. It also retries
+   the publish call three times and reads the record state after each attempt;
+   state `done` counts as published.
 
 The updater flow at runtime is covered by
 [Tauri Shell](Operations-Tauri-Shell) and the `plugins.updater` config above: the app

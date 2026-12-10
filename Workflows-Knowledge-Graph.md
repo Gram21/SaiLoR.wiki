@@ -35,9 +35,10 @@ Authors, venues and keywords are merged by normalised text, and DOIs are normali
 
 The toolbar has a **Result view** menu (`Toolbar.tsx`). It holds **Explore knowledge graph**, which opens
 `ResultView` on the graph tab, and **Create diagrams** ([diagrams](Workflows-Diagrams)). The menu has no export item.
-The graph view has its own **Export…** button that opens `ExportGraphDialog`, and the **Save** menu keeps the
-graph export item too. The **Download** menu of the graph view and the dialog share one format list from
-`graphExport.ts`, grouped as Image, Knowledge graph and Table.
+The graph view has its own **Export…** button that opens `ExportGraphDialog`, and the **Save** menu has an
+**Export** item that opens the same dialog. The dialog has two groups, **Knowledge graph** and **Spreadsheet**, and
+shows the hint of the selected format inside its group. The **Download** menu of the graph view and the dialog share
+one format list from `graphExport.ts`, grouped as Image, Knowledge graph and Spreadsheet.
 `GraphDownload.tsx` adds a download panel to the graph view: the user picks SVG or PNG, and the visible
 area or the whole graph. `imageFrame` in `graphImage.ts` fits every placed node into an image of at most
 `MAX_SIDE` (8192) pixels. `sceneToSvg` draws the shown edge types, nodes, query marks and, when zoomed in
@@ -94,7 +95,7 @@ the files for one format and saves them one by one through `pickTextExportPath`,
 |---|---|---|
 | Image | SVG, PNG | `graphImage.ts` (see above) |
 | Knowledge graph | JSON-LD, Turtle, GraphML, CSV (nodes and edges files) | `toJsonLd`, `toTurtle`, `toGraphMl`, `toCsvNodes`, `toCsvEdges` in `src/model/graph.ts` |
-| Table | `answers.csv`, `answers.xlsx` | `graphTable.ts`, `graphWorkbook.ts` |
+| Spreadsheet | `answers.csv`, `answers.xlsx` | `graphTable.ts`, `graphWorkbook.ts` |
 
 Escaping functions (`turtleString`, `xmlText`, `csvCell`) keep reviewer-written text from breaking the output format. `csvCell` also neutralises formula-leading cells.
 
