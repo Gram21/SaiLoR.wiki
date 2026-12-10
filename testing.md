@@ -520,8 +520,8 @@ Two further checks keep the tests honest. They sit beside the four layers rather
 
 Release installers are built by
 [release.yml](Operations-Build-Release#release-githubworkflowsreleaseyml)
-from a `v*` tag (preflight, draft release, four-target build, the
-`latest.json` platform check, Zenodo archiving on publish) — it re-runs **no**
+from a `v*` tag (preflight, draft release, five-target build, the
+`latest.json` merge and platform check, checksums/SBOMs, Zenodo archiving on publish) — it re-runs **no**
 test suite. The test gates above apply to pushes and pull requests; a tag push
 triggers neither, so what reaches a release is whatever passed CI on the code
 the tag points at.
