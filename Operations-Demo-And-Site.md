@@ -1,9 +1,10 @@
 
 # Online Demo and Project Site
 
-SaiLoR is a desktop app, but the project website at <https://janke.im/SaiLoR/> lets visitors try the real
-React UI in a browser. Two demo links exist: an **annotation demo** (`demo/`) and a **schema editor demo**
-(`demo/?mode=schema`). The demo is a separate build of the same renderer, not a second code base.
+SaiLoR is a desktop app, but the project website at <https://gram21.github.io/SaiLoR/> (the URL the README
+names) lets visitors try the real React UI in a browser. Two demo links exist: an **annotation demo**
+(`demo/`) and a **schema editor demo** (`demo/?mode=schema`). The demo is a separate build of the same
+renderer, not a second code base.
 
 ## The compile-time demo switch
 
@@ -38,7 +39,10 @@ contains them, and the file names must match `DEMO_PDF_FILES` in `src/demo/proje
 
 ## Site and Pages deploy
 
-- `site/` holds the static pages (`index.html`, `create-project.html`, images, assets).
+- `site/` holds the static pages (`index.html`, `create-project.html`, the interactive architecture map
+  `architecture.html`, images, assets) plus a `.nojekyll`. The pages use relative links and self-host their
+  fonts (`assets/fonts/`) and scripts, so the site works under any subpath and loads nothing from another
+  host.
 - `scripts/ci/pages.sh` builds the demo, copies `site/` into `_site/`, copies `dist-demo/` to
   `_site/demo/`, and runs `scripts/check-site-links.js` on the result. It runs locally as `make ci-pages`;
   `npm run check:site` runs only the link check.
@@ -52,10 +56,12 @@ contains them, and the file names must match `DEMO_PDF_FILES` in `src/demo/proje
 
 `site/index.html` has a "How to cite" section with the Zenodo concept DOI and a BibTeX block that has a
 `VERSION` placeholder. A comment in the page says to use the version DOI of the release before release.
-`CITATION.cff` in the repository root holds the same data for GitHub's "Cite this repository" button.
+`CITATION.cff` in the repository root holds the same data for GitHub's "Cite this repository" button;
+its `version` field reads `2.1.1` after the 2.1.1 bump, and its DOI is the same concept DOI, which always
+resolves to the latest version.
 
 ## Tests and requirements
 
 The behaviour is traced to `REQ-PLT-445` to `REQ-PLT-456` in `docs/requirements/platform.md`. Focused
-tests: `src/demo/*.test.ts` (project, session, start, language, schema mode) and
-`src/platform/demoSchemaAdapter.test.ts`.
+tests: `src/demo/*.test.ts` (project, session, start, language, schema mode),
+`src/platform/demoAdapter.test.ts` and `src/platform/demoSchemaAdapter.test.ts`.

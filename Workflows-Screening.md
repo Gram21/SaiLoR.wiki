@@ -448,8 +448,10 @@ the author's filesystem into every clone; the source's title when it had one), t
 a `counts` snapshot (`included`/`undecided`/`excluded`/`carried`) — a snapshot, not a cache: screening
 continues in the source after the import, so nothing there is derivable from either file later,
 which is exactly why it is stored. `carried` is the number PRISMA's flow diagram wants, and the
-census records the undecided papers it counts even when they were left out. Provenance is not part
-of the undo snapshot, so undoing a later edit cannot take it away.
+census records the undecided papers it counts even when they were left out. Provenance is part of
+the editor's undo snapshot, and the import writes it without pushing an undo entry of its own — so
+undoing a later edit restores a snapshot that still carries the provenance, and there is no
+pre-import snapshot to take it back to.
 
 ## Screening highlights carried into the next project
 

@@ -10,14 +10,15 @@ generated from the schema, and writes annotations back into that split layout; a
 in the legacy single-file shape opens unchanged and migrates to the split layout automatically on the
 next save. See [Data Model](Concepts-Data-Model) for the exact shape and the migration.
 
-**SaiLoR 2.0 is a desktop app built on [Tauri](https://v2.tauri.app/) v2** — the React renderer,
+**SaiLoR 2.x is a desktop app built on [Tauri](https://v2.tauri.app/) v2** — the React renderer,
 Zustand stores, and Vite build are unchanged from 1.x, but the shell is a Rust binary
 (`src-tauri/`) driving the OS's system WebView instead of Electron. It is fully local: local PDF
 files, native Open/Save dialogs, and git through the user's own `git` binary. The codebase used to
 also ship a static web SPA and a Docker self-hosting deployment; the web build is discontinued — at
 runtime it shows a "use the desktop app" notice instead of any project-opening UI (Docker remains
-only as a way to build the Linux installers). The `PlatformAdapter` seam that used to absorb the
-difference between desktop and browser runtimes still exists, but the non-desktop implementation
+for the Linux installer build and a container GUI that runs the desktop app in a browser via
+noVNC — not a web revival). The
+`PlatformAdapter` seam that used to absorb the difference between desktop and browser runtimes still exists, but the non-desktop implementation
 (`createUnsupportedAdapter`) now just refuses every action; see
 [Architecture](architecture)'s Platform Adapter section for why the seam is still there. The
 one exception is the online demo build (`vite build --mode demo`), which swaps in an in-memory
@@ -49,6 +50,7 @@ as the project file authoring reference.
 | **[PDF Viewer and Marks](Workflows-PDF-Viewing)** | The pdf.js-based viewer: rendering and zoom, text-selection capture for field grabbing, highlights/notes with per-seat persistence and evidence linking, reading-position persistence, and mark export into real PDF annotations. |
 | **[Screening Mode](Workflows-Screening)** | The derived Decision/Reason schema, tri-state status, PRISMA-style counts, the screening UI, and the screening → annotation project hand-off. |
 | **[Knowledge Graph View](Workflows-Knowledge-Graph)** | The graph built from papers, authors, venues, keywords and answers; the force-layout canvas, the folded Nodes drawer, depth queries, the Cypher subset run in a worker with hard limits, and the export formats. |
+| **[Result view diagrams](Workflows-Diagrams)** | The Diagrams tab of the Result view: bar, stacked, line, pie, heat-map and bubble charts aggregated from the graph in a web worker, rendered as SVG, and exported as SVG, PNG, vector PDF (with optional embedded font) or CSV. |
 | **[Progressive Project Loading](Concepts-Progressive-Loading)** | How large projects open in batches, the load-state and generation guards, and why saving is blocked while a project is still loading. |
 | **[Online Demo and Project Site](Operations-Demo-And-Site)** | The compile-time `__DEMO__` build, the in-memory demo adapter, the schema-editor demo, the bundled demo PDFs, and the GitHub Pages deploy of the `site/` folder. |
 
@@ -63,8 +65,7 @@ Editing a page on the wiki is still fine: a second Action imports wiki edits bac
 and commits them to `main`, so the two do not drift. A third, `openwiki.yml`, regenerates these
 pages from the code on a weekly Monday 06:00 UTC schedule (and on demand via `workflow_dispatch`),
 delegating the update to the `ardoco/actions` reusable OpenWiki workflow rather than running the
-<!-- openwiki: broken internal link [operations/build-release.md#wiki-sync-mechanics] heading anchor "wiki-sync-mechanics" does not exist in "operations/build-release.md". Fix the href or restore the target, then delete this comment. -->
-steps inline. See [Operations → Wiki sync](Operations-Build-Release#wiki-sync-mechanics) for
+steps inline. See [Operations → OpenWiki workflows](Operations-Build-Release#openwiki-workflows) for
 the mechanics — including the three independent loop-prevention guards that stop the two sync
 Actions triggering each other forever: the shared `concurrency: wiki-sync` group (so the two
 directions never run at once), a `[wiki-sync]` commit-message guard on publish, and a

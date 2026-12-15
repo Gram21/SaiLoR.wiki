@@ -23,13 +23,21 @@ my-review/
 │                          no annotation data
 └── annotations/
     └── <paperId>/
-        ├── consolidated.json   The single/consolidated annotation tree, plus aiUsage + equal
-        └── reviewer-<n>.json   Each independent reviewer's own tree (multi-reviewer only)
+        ├── consolidated.json        The single/consolidated annotation tree, plus aiUsage + equal
+        ├── reviewer-<n>.json        Each independent reviewer's own tree (multi-reviewer only)
+        ├── marks-consolidated.json  The consolidated seat's PDF highlights/notes
+        └── marks-<n>.json           Each reviewer's own PDF highlights/notes
 ```
 
 A **screening** project names these `screening-consolidated.json` / `screening-<n>.json` instead —
-same layout, distinguishable at a glance from an annotation project's files. The name `feedback`
-is reserved inside `annotations/` for AI schema-feedback files, never paper data.
+same layout, distinguishable at a glance from an annotation project's files; its highlight files are
+`screening-marks-*` to match, so a screening project and an annotation project over the same papers
+can share one `annotations/` folder without ever writing the same file. The name `feedback` is
+reserved inside `annotations/` for AI schema-feedback files, never paper data. Every per-paper file
+is stamped with the `schemaVersion` it was written under, so answers survive schema renames between
+file versions (see [Annotation Schema and Validation](Concepts-Annotation-Schema)). PDF
+highlights and notes live in these marks files rather than inside the PDF binary — see
+[PDF Viewer and Marks](Workflows-PDF-Viewing).
 
 Per-paper, per-reviewer files are created lazily — only once that reviewer has actually written
 something for that paper — and deleted again if the tree becomes empty. This exists because a
@@ -57,6 +65,19 @@ demo PDFs) in place of the inert `createUnsupportedAdapter()`. See
 Everything that touches the real machine lives in the **Rust shell** (`src-tauri/`): file
 open/save with authorization, the `slr-file://` scheme that streams PDFs to the renderer,
 native dialogs, git plumbing, LLM and local-model backend calls, and the native self-updater.
+
+Self-update works in two layers that answer different questions. *Is there a newer release?* —
+`App.tsx` calls the main store's `checkForUpdate` once per launch (skipped in the demo build);
+it queries GitHub's releases API via `src/model/version.ts`, caches the answer for 15 minutes in
+`localStorage` so a crash-restart loop doesn't burn the rate limit, and stays silent when the repo
+is private, offline or rate-limited. The result (the store's `update` state) drives a passive
+notice on the welcome screen. *Can this install download and install it?* — only once a newer
+version is actually found does `checkForUpdate` ask the shell (`checkForNativeUpdate` →
+`update_check` in `src-tauri/src/update.rs`, on tauri-plugin-updater): AppImage/NSIS/MSI/App
+bundles can then Download → progress → Restart from the same banner, all strictly user-triggered;
+deb/rpm report "manual". The Settings dialog's **Updates** section re-runs the check on demand.
+The signed feed URL and the minisign pubkey that verifies it live in `src-tauri/tauri.conf.json`
+(`requireSignedVersion: true`) — never in the renderer.
 
 The desktop dev loop is **`make dev`** (`npx tauri dev`) — it starts the Vite renderer on
 `localhost:5173` (the `devUrl` in `src-tauri/tauri.conf.json`) and the Rust shell together with
@@ -205,7 +226,9 @@ over the custom `slr-file://` scheme.*
 │   │   └── ollamaApi.ts / localRuntime.ts   Typed wrappers over the ollama/localruntime commands
 │   ├── state/
 │   │   ├── store.ts           Zustand + immer store (project, papers, save, annotations,
-│   │   │                      undo/redo incl. PDF marks, currentTree seat routing, update state)
+│   │   │                      undo/redo incl. PDF marks, currentTree seat routing) plus the
+│   │   │                      update-check state and actions (checkForUpdate, downloadUpdate,
+│   │   │                      installUpdate, noteUpdate*) — see "Self-update" above
 │   │   ├── gitStore.ts        Clone flow, commit/pull/push panel, merge/delete-branch prompts,
 │   │   │                      history panel, stash (reads store.ts one-way)
 │   │   ├── aiStore.ts         AI-assisted annotation flow (own phase lifecycle; meets the main
@@ -228,11 +251,12 @@ over the custom `slr-file://` scheme.*
 │   ├── ci.sh                  Provider-agnostic CI pipeline (the checks, in order)
 │   ├── setup.sh / setup.ps1   Build prerequisites installer (make setup)
 │   └── check-wiki-links.js    Wiki link check (npm run check:wiki)
-├── .github/workflows/         ci.yml, release.yml, technical-report.yml, openwiki*.yml, …
+├── .github/workflows/         ci.yml, release.yml, mutation.yml, technical-report.yml,
+│                              pages.yml, docs-links.yml, openwiki.yml, wiki-import.yml, …
 ├── Dockerfile.tauri-linux     Rust + Node image that builds Linux bundles (make docker-linux)
 ├── Dockerfile.tauri-linux-gui Image that runs SaiLoR in a browser via the container GUI
 ├── docker-compose.dev.yml     Compose for both Docker flows
-├── docs/                      annotation-schema.md (authoring guide), building.md,
+├── docs/                      annotation-schema.md (authoring guide), building.md, translations.md,
 │                              tauri-migration.md (migration + release-signing setup)
 ├── Makefile                   setup/install/dev/web/build/build-debug/probe/test/lint/check/…
 ├── vite.config.ts             Vite + Vitest unit config (port 5173 strictPort, __APP_VERSION__)
@@ -255,11 +279,11 @@ Where to start for common change areas (wiki page → source entry points → ke
 | Git ref/path/URL safety gates | [Git Integration](Workflows-Git-Integration) | `src/git/ref.ts`, `src/git/relpath.ts`, `src/git/url.ts`, `src/git/ownAnnotationPath.ts`, `src-tauri/src/git.rs` | `refProblem`, `relPathProblem`, `annotationsRelDir`, `validateGitUrl`, `ref_problem` (Rust mirror) | `src/git/ref.test.ts`, `src/git/relpath.test.ts`, `src/git/url.test.ts` | `npm test -- src/git/ref.test.ts src/git/relpath.test.ts` |
 | Shell & IPC surface (Tauri commands) | [Tauri Shell](Operations-Tauri-Shell) | `src-tauri/src/main.rs`, `src-tauri/src/shell.rs`, `src/platform/tauri.ts` | `generate_handler` registry, `tauriBridge`, `command` (channel→snake_case), `TauriAdapter` | `src/platform/tauri.test.ts` | `npm test -- src/platform/tauri.test.ts` |
 | `slr-file://` PDF protocol / path authorization | [Tauri Shell](Operations-Tauri-Shell) | `src-tauri/src/protocol.rs`, `src-tauri/src/authz.rs`, `src/platform/adapter.ts` | `protocol::serve`, `Session`, `PdfSource` | `cargo test` (protocol/authz modules) | `cargo test --manifest-path src-tauri/Cargo.toml` |
-| Native self-update (tauri-plugin-updater) | [Tauri Shell](Operations-Tauri-Shell), [Build, CI, and Release](Operations-Build-Release) | `src-tauri/src/update.rs`, `src/model/version.ts`, `src/state/store.ts` | `update_check/download/install`, `checkForNativeUpdate`, `checkForUpdate`, updater `pubkey`/`requireSignedVersion` | `src/model/version.test.ts`, `src/state/store.update.test.ts` | `npm test -- src/model/version.test.ts` |
+| Native self-update | [Tauri Shell](Operations-Tauri-Shell), [Build, CI, and Release](Operations-Build-Release) | `src/state/store.ts`, `src/model/version.ts`, `src/components/SettingsDialog.tsx`, `src-tauri/src/update.rs` | `checkForUpdate` (Zustand action: GitHub releases API via `src/model/version.ts`, short localStorage cache), `checkForNativeUpdate` (the download/install gate — runs only after a newer version is found; the shell decides per bundle), `downloadUpdate`/`installUpdate`/`noteUpdate*`, `update`/`nativeUpdate`/`updateProgress`/`updateReady`/`updateError`, `update_check`/`update_download`/`update_install`, updater `pubkey`/`requireSignedVersion`; UI in the SettingsDialog `updates` section and the welcome banner | `src/model/version.test.ts`, `src/state/store.update.test.ts` | `npm test -- src/state/store.update.test.ts` |
 | Platform adapter seam / bridge | [Architecture](architecture) | `src/platform/adapter.ts`, `src/platform/bridge.ts`, `src/platform/tauri.ts`, `src/platform/desktop.ts`, `src/platform/index.ts`, `src/platform/unsupported.ts` | `PlatformAdapter`, `SlrBridge`, `TauriAdapter`, `DesktopAdapter`, `createUnsupportedAdapter`, `isTauri` | `src/platform/tauri.test.ts`, `src/platform/desktop.test.ts` | `npm run typecheck` |
 | LLM annotation (AI-assisted pre-fill) | [AI-Assisted Annotation](Workflows-LLM-Annotation) | `src/llm/providers.ts`, `src/llm/prompt.ts`, `src/llm/parse.ts`, `src/state/aiStore.ts`, `src-tauri/src/llm.rs` | `buildRequest`, `buildSystemPrompt`, `parseAnswer`, `applyAiSuggestions` | `src/llm/parse.test.ts`, `src/state/store.ai.test.ts` | `npm test -- src/llm src/state/store.ai.test.ts` |
 | Local models (Ollama / managed llama.cpp) | [Local Models](Workflows-Local-Models) | `src-tauri/src/ollama.rs`, `src-tauri/src/localruntime.rs`, `src/platform/ollamaApi.ts`, `src/llm/localCatalog.ts` | `ollama_pull`, `local_runtime`, `local_model_install` | `cargo test` (ollama/localruntime modules) | `cargo test --manifest-path src-tauri/Cargo.toml` |
-| Screening mode (Include/Exclude + reason) | [Screening Mode](Workflows-Screening) | `src/screening/schema.ts`, `src/screening/status.ts`, `src/screening/counts.ts`, `src/state/store.ts` | `isScreening`, `screeningStatus`, `screeningCounts`, `screeningIssues` | `src/screening/counts.test.ts`, `src/state/store.screening.test.ts` | `npm test -- src/screening` |
+| Screening mode (Include/Exclude + reason) | [Screening Mode](Workflows-Screening) | `src/screening/schema.ts`, `src/screening/status.ts`, `src/screening/counts.ts`, `src/screening/validate.ts`, `src/state/store.ts` | `isScreening`, `screeningStatus`, `screeningCounts`, `screeningIssues` | `src/screening/counts.test.ts`, `src/state/store.screening.test.ts` | `npm test -- src/screening` |
 | AI screening runs | [AI Screening](Workflows-AI-Screening) | `src/state/aiScreeningStore.ts`, `src/llm/screeningAi.ts`, `src/components/AiScreeningDialog.tsx` | `aiScreeningStore`, screening decision models | `src/state/aiScreeningStore.test.ts` | `npm test -- src/state/aiScreeningStore.test.ts` |
 | Project editor (schema tree + papers) | [Annotation Schema and Validation](Concepts-Annotation-Schema) | `src/state/editorStore.ts`, `src/components/ProjectEditor.tsx` | `editorStore`, `buildProjectJson` | `src/state/editorStore.test.ts` (+ siblings) | `npm test -- src/state/editorStore.test.ts` |
 | Knowledge graph view and exports | [Knowledge Graph View](Workflows-Knowledge-Graph) | `src/model/graph.ts`, `src/model/graphLayout.ts`, `src/model/graphQuery.ts`, `src/model/graphTable.ts`, `src/model/graphWorkbook.ts`, `src/components/GraphView.tsx` | graph build, layout worker, depth and Cypher-subset queries, graph exports, answers CSV and Excel workbook | `src/model/graph.test.ts`, `src/model/graphQuery.test.ts`, `src/model/graphTable.test.ts` | `npm test -- src/model/graph` |

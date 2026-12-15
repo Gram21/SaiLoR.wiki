@@ -118,6 +118,17 @@ full `GitPlatform` shape and drives `runPull`'s orchestration — dirty guard,
 pull classification, parse boundary, merge, resolution dialog — through each
 branch via `beginPullResult`/`finishPullResult`.
 
+Two store suites stand out because they cannot mock what they test. The
+focused gate for the update check is `src/state/store.update.test.ts`: it pins
+the native-update gate of `checkForUpdate` (`store.ts`) — `checkForNativeUpdate`
+(the call that would actually let the shell's updater start a download) fires
+only after the ordinary GitHub-API check has confirmed a newer version exists,
+on every OS including macOS, while the shell decides per bundle — and the
+forced check (`checkForUpdate(true)` skips the cache, reports `unknown` when
+the lookup fails). It seeds the `slr.updateCheck` localStorage cache directly
+because `fetchLatestRelease` hits the real network unmocked in this repo's
+tests; the forced checks are the exception, and stub `fetch` themselves.
+
 **Git and consolidation — `src/git/*.test.ts`, `src/consolidate/*.test.ts`.**
 `merge.test.ts` builds base/ours/theirs fixtures through the real `loadProject`
 and covers `merge3`/`mergeProjects`/`applyResolutions`/`conflictId`;
@@ -509,19 +520,37 @@ Two further checks keep the tests honest. They sit beside the four layers rather
   requirement has both. `scripts/ci/trace.sh` runs the converter self-test
   (`scripts/oft/selftest.py`), the conversion and the trace; the `trace` CI job
   gates it.
-- **Mutation testing.** `npm run test:mutation` runs Stryker over `src/model/**` and
-  `src/llm/cost.ts`/`parse.ts` with `vitest.mutation.config.ts`. That config excludes
-  wall-clock `*.perf.test.*` files, because they fail on instrumented code. Stryker
-  is run by hand, not in CI, and keeps its incremental state in `.cache/stryker/`.
+- **Mutation testing.** `npm run test:mutation` (`package.json` v2.1.1,
+  Stryker 10.1.1) runs Stryker over `src/model/**` and
+  `src/llm/cost.ts`/`parse.ts` with `vitest.mutation.config.ts`. That config
+  excludes wall-clock `*.perf.test.*` files, because they fail on instrumented
+  code. Stryker is run by hand, not in CI, and keeps its incremental state in
+  `.cache/stryker/`.
 - **Perf tests.** `src/components/PaperList.perf.test.ts` pins that a large paper
   list stays fast; the default unit run includes it.
+
+### `mutation.yml` — the manual mutation run
+
+```yaml
+# .github/workflows/mutation.yml
+on: { workflow_dispatch: }
+```
+
+A `mutation.yml` workflow exists as a **manual** entry point (`workflow_dispatch`
+only): a full run takes far longer than the CI gates in `scripts/ci.sh`, so
+mutation testing is not a push/PR gate. Its single `mutation` job (ubuntu, Node
+24, `npm run test:mutation`, up to 120 minutes) runs Stryker and uploads the
+`.cache/stryker/mutation.*` report as a `mutation-report` artifact even on
+failure.
 
 ### `release.yml` — not a test gate
 
 Release installers are built by
 [release.yml](Operations-Build-Release#release-githubworkflowsreleaseyml)
-from a `v*` tag (preflight, draft release, five-target build, the
-`latest.json` merge and platform check, checksums/SBOMs, Zenodo archiving on publish) — it re-runs **no**
+from a `v*` tag (preflight — tag matches `package.json` 2.1.1, updater pubkey
+and signing secret present — draft release, five-target build, the
+`latest.json` merge and platform check, checksums/SBOMs, Zenodo archiving on
+publish) — it re-runs **no**
 test suite. The test gates above apply to pushes and pull requests; a tag push
 triggers neither, so what reaches a release is whatever passed CI on the code
 the tag points at.
