@@ -485,9 +485,12 @@ just leaves the highlights absent, never an error.
 The annotation project then consumes them in two places: `AnnotationPanel` shows a "Show markings
 from screening (N)" checkbox, but only on a paper the screening actually marked — an option with
 nothing behind it would only puzzle — and `PdfViewer` renders the ticked marks as a read-only
-overlay (no popover to open; dragging across one still selects text). The highlights are display
-data only: nothing can edit them from the annotation project, since they live in the screening
-project's own `screening-marks-*.json` files.
+overlay (no popover to open; dragging across one still selects text). Because `PdfViewer` windows
+only the canvas rendering — every page keeps its text and annotation layers mounted, and canvases
+are drawn just for the band of pages around the current one — the overlay, like selection, search,
+and quote jumps, is available on every page rather than only where a canvas is drawn. The
+highlights are display data only: nothing can edit them from the annotation project, since they
+live in the screening project's own `screening-marks-*.json` files.
 
 ## Focused tests
 

@@ -1,5 +1,5 @@
 
-# Testing Strategy
+# Testing and Quality Gates
 
 SaiLoR is checked in four deliberately separated layers, each owning the class of
 bug the layer below it structurally cannot see. The layering follows the process
@@ -24,14 +24,14 @@ flowchart TD
     TB --> CTEST["cargo test on each OS"]
     CTEST --> BUNDLE["installer bundle build"]
     BUNDLE --> PRB["probe build, then headless probe run"]
-    PRB --> OK1["report must contain RENDER OK and a 403 line"]
+    PRB --> OK1["report must contain RENDER OK, SAVE OK and a 403 line"]
     CI --> E2E["tauri-e2e job, Linux and Windows"]
     E2E --> DRV["tauri-driver drives the probe via probe.test.mjs"]
     DRV --> OK2["page log must contain RENDER OK and a 403 line"]
 ```
 
-*The CI gating flow: the renderer script and the three shell jobs all run on
-every push and pull request. Release installers are built by a separate
+*The CI gating flow: all eight jobs run on every push and pull request.
+Release installers are built by a separate
 workflow from a `v*` tag — see [Build, CI, and Release](Operations-Build-Release).*
 
 ## The four test layers
@@ -151,6 +151,33 @@ while the `.test.tsx` files render the real components with React Testing
 Library under jsdom (`PaperList`, `ScreeningPanel`, `SchemaTreeEditor`,
 `GitDialog`'s discard flow, `PdfViewer`'s marks, …). The multi-step,
 multi-component workflows still live in the integration suite.
+
+The `PdfViewer` family is the worked example of that split — and of the
+harness the recent render-cost work standardized. `PdfViewer.test.ts` keeps
+the pure helpers; `PdfViewer.chrome.test.tsx` is the shared `react-pdf` mock
+the other `PdfViewer.*.test.tsx` files reuse: a fake `Document` reports a
+configurable page count, a fake `Page` increments a module render counter,
+exposes the `renderMode` it was given as a `data-render-mode` attribute, and
+renders `PdfViewer`'s own children (mark overlays, text layer) plus fake text
+spans — with `../platform/pdfjs` mocked away and `ResizeObserver` stubbed.
+Its `beforeEach` resets `slr.pdf.singlePage`, so the single-page-view toggle
+cannot leak between tests. Its canvas-window assertions are the current
+convention for render-cost work:
+
+- **Page memo.** Changing the current page in continuous view must re-render
+  no pages — the test compares the module render counter before and after a
+  "Next page" click.
+- **Canvas window.** `renderMode` is `'canvas'` only on pages near the current
+  one and `'none'` elsewhere, while every page's text layer stays mounted: a
+  page 20 of 20 is asserted present in the DOM while drawing nothing.
+- **Single-page view.** Only the shown page draws, the wheel flips pages only
+  at a page edge, and the flip resets `scrollTop` (REQ-PDF-190, tagged
+  `[utest->req~pdf-190~1]`).
+
+`PdfViewer.interaction.test.tsx` (internal links, in-PDF search) and
+`PdfViewer.marks.test.tsx` (highlights, sticky notes) build on the same
+harness — see [Pdf viewing](Workflows-PDF-Viewing) for the
+component itself.
 
 **Platform seam — `src/platform/*.test.ts`.** The Tauri transport is tested
 without Tauri: `tauri.test.ts` mocks `@tauri-apps/api`'s `invoke`/`listen` and
@@ -316,7 +343,9 @@ in a release build.
 **What the page does.** On mount it calls `probe_auto`, lists the project's
 PDFs, then fetches `../package.json` and `nope.pdf` through the custom scheme,
 logging `probe <rel> -> <status>` for each (the traversal attempt must come
-back **403**). It renders the first paper's PDF with `react-pdf`, logging
+back **403**). It then proves the save path: `project_save` back to the opened path and a
+`project_open_path` re-read must return identical text (`SAVE OK`). It renders
+the first paper's PDF with `react-pdf`, logging
 `PDF OK pages=N` and `RENDER OK` on render success. Every line goes both to the
 in-page `#log` element and, via `probe_report`, to the report file. A
 "Traversal attempt" button fetches `../../../../etc/passwd` for manual poking.
@@ -358,7 +387,7 @@ a user runs.
 
 **In CI** the probe has two consumers: the `tauri-build` job runs the binary
 headless (`xvfb-run -a` on Ubuntu) and asserts the report file contains
-`RENDER OK` and `-> 403`; the `tauri-e2e` job runs `probe.test.mjs` under
+`RENDER OK`, `SAVE OK` and `-> 403`; the `tauri-e2e` job runs `probe.test.mjs` under
 `tauri-driver` on `ubuntu-24.04` and `windows-latest` — there is no macOS job,
 because tauri-driver has no macOS support. On Windows the job also installs a
 `msedgedriver` matching the installed WebView2 and re-runs the test at medium
@@ -441,6 +470,21 @@ exercise; only `smith2021` has a PDF (copied from `samples/pdfs/`).
 
 ## CI gating
 
+### `src/ci/` — tests for the CI plumbing itself
+
+CI jobs are themselves guarded by unit tests in `src/ci/`.
+`src/ci/ciScripts.test.ts` asserts that every `scripts/…` invocation in
+`ci.yml` and every `ci-*` Makefile target points at a script that actually
+exists, and that each CI script stops on the first error
+(`set -euo pipefail`) and works from the repository root
+(`cd "$(dirname "$0")…"`) — the tests carry
+`[utest->req~plt-430~1]` and `[utest->req~plt-451~1]` trace tags, so the trace
+gate keeps them honest too. Renaming a CI script without updating the workflow
+or the Makefile fails this test. (The second file there,
+`src/ci/updateDependencies.test.ts`, pins the dependency-update gate — see
+[the weekly update](#update-dependenciesyml--the-weekly-update-and-its-version-only-gate)
+below.)
+
 ### `scripts/ci.sh` — the provider-agnostic renderer pipeline
 
 The single source of truth for "does the app build and pass its checks". CI
@@ -472,62 +516,127 @@ the floors.
 ```yaml
 # .github/workflows/ci.yml
 on:
-  push: { branches: [main, 'release/**'], paths-ignore: ['technical-report/**', 'openwiki/**', 'user-guide/**', …] }
-  pull_request: { paths-ignore: ['technical-report/**', 'openwiki/**', 'user-guide/**', …] }
+  push: { branches: [main, 'release/**'], paths-ignore: ['technical-report/**', 'openwiki/**', 'user-guide/**', 'docs/screenshots/**', 'docs/building.md', 'README.md'] }
+  pull_request: { paths-ignore: ['technical-report/**', 'openwiki/**', 'user-guide/**', 'docs/screenshots/**', 'docs/building.md', 'README.md'] }
   workflow_dispatch:
-concurrency: { group: "…-${{ github.ref }}", cancel-in-progress: true }
+concurrency: { group: "...-${{ github.ref }}", cancel-in-progress: true }
 ```
 
-- **`build`** (ubuntu-latest, Node 24) runs `scripts/ci.sh` — typecheck, the
+All eight jobs pin their third-party actions by commit SHA, run under
+`permissions: contents: read`, and call a script in `scripts/ci/` — the
+workflow file itself only provisions toolchains:
+
+- **`build`** (ubuntu-latest, Node 24, 20 min) runs `scripts/ci.sh` — typecheck, the
   wiki-link and site-link checks, the unit tier with coverage, the integration
   suite, the SPA build.
-- **`rust`** (ubuntu-latest) runs `scripts/ci/rust.sh`: `cargo fmt --check` and
+- **`rust`** (ubuntu-latest, 30 min) installs the Linux system libraries
+  (`scripts/ci/linux-deps.sh`) and a stable toolchain with clippy and rustfmt,
+  then runs `scripts/ci/rust.sh`: `cargo fmt --check` and
   `cargo clippy --all-targets --all-features -- -D warnings`. Rust *tests*
   don't run here — they run per OS in `tauri-build`.
 - **`lint`** runs `scripts/ci/lint.sh` — actionlint on the workflows, shellcheck
-  on the scripts and hadolint on the Dockerfiles.
-- **`audit`** and **`cargo-audit`** check npm (`--omit=dev --audit-level=high`)
-  and Rust dependencies for known advisories (`scripts/ci/audit.sh`); the cargo job
-  also dry-runs the SBOM script that the release job uses (`scripts/ci/sbom.sh`).
-- **`trace`** runs `scripts/ci/trace.sh` — see [Requirement tracing](#requirement-tracing-and-mutation-testing) — and uploads the report as `trace-report`.
+  on the scripts and hadolint on the Dockerfiles; the binaries are downloaded
+  and pinned by SHA-256 sum inside the job.
+- **`audit`** and **`cargo-audit`** check npm (`npm audit --omit=dev
+  --audit-level=high`) and Rust dependencies for known advisories
+  (`scripts/ci/audit.sh`); the cargo job also dry-runs the SBOM script that
+  the release job uses (`scripts/ci/sbom.sh`), so a broken SBOM step shows up
+  before a release.
+- **`trace`** runs `scripts/ci/trace.sh` — see [Requirement tracing](#requirement-tracing-and-mutation-testing) — and uploads the report from `.cache/oft/trace.*` as `trace-report`, even on failure.
 - **`tauri-build`** — a `fail-fast: false` matrix over `macos-15`, `macos-26`,
-  `windows-latest`, `ubuntu-22.04`, `ubuntu-24.04` and `ubuntu-24.04-arm`. Each
+  `windows-latest`, `ubuntu-22.04`, `ubuntu-24.04` and `ubuntu-24.04-arm`
+  (60 min each, bash shell). Each
   runner runs `scripts/ci/bundle.sh`: `cargo test --manifest-path src-tauri/Cargo.toml`,
   the real installer bundle (`npx tauri build`) with installer sizes, then the probe
-  build, **run headless** (report asserted to contain `RENDER OK` and
-  `-> 403`; the report is uploaded as a `probe-report-<os>` artifact even on
-  failure).
+  build, **run headless** (`xvfb-run -a` when Linux has no `DISPLAY`; the
+  report is asserted to contain `RENDER OK`, `SAVE OK` and
+  `-> 403`), and the report is uploaded as a `probe-report-<os>` artifact even
+  on failure.
 - **`tauri-e2e`** — `fail-fast: false` over `ubuntu-24.04` and
-  `windows-latest` only (tauri-driver has no macOS support). Installs
-  `tauri-driver --locked` (plus a WebView2-matching `msedgedriver` and a gsudo
-  medium-integrity run on Windows), rebuilds the probe, and runs
-  `scripts/ci/e2e.sh test`, which runs `node --test e2e/probe.test.mjs` — under
-  `xvfb-run -a` on Linux.
+  `windows-latest` only (tauri-driver has no macOS support; 45 min). Installs
+  `tauri-driver --locked`, rebuilds the probe (`scripts/ci/e2e.sh build`),
+  and runs `scripts/ci/e2e.sh test`, which runs `node --test e2e/probe.test.mjs` — under
+  `xvfb-run -a` on Linux. On Windows the job also installs an `msedgedriver`
+  matching the installed WebView2 (version read from the registry) and runs
+  the test at medium integrity via `gsudo`, after granting the workspace to
+  `Everyone` — because WebView2 ignores the driver's browser arguments in the
+  runner's elevated process.
 
 A separate workflow, `pages.yml`, builds and deploys the project site and the
 online demo (see [Online Demo and Project Site](Operations-Demo-And-Site)).
-There is deliberately no push-on-every-branch trigger: a branch with an open PR
-would build twice per push for no extra signal. A `concurrency` group cancels
-runs the newest commit supersedes.
+
+### `update-dependencies.yml` — the weekly update and its version-only gate
+
+`.github/workflows/update-dependencies.yml` (weekly schedule plus
+`workflow_dispatch`, requirement
+[REQ-PLT-470](../docs/requirements/platform.md#req-plt-470-update-dependencies-on-a-schedule))
+keeps the four layers fed with current dependencies. Its `update` job runs
+package code with a read-only token and no credentials: three escalating
+attempts, each verified by `scripts/ci.sh` + the npm audit + fmt/clippy +
+`cargo test` before anything is kept — every npm update including majors plus
+`cargo update`, then npm minor/patch plus the Cargo.lock update, then npm
+minor/patch only. npm updates take only versions at least seven days old
+(`npm-check-updates --cooldown 7` and `npm install --before`); Cargo has no
+such option, so Cargo.lock takes the newest compatible crates.
+
+The `publish` job never runs package code. It takes only the three dependency
+files from the `update` job's artifact (refusing anything else), checks them
+with `scripts/check-dependency-update.mjs`, pushes the branch
+`dependency-update`, opens or updates a pull request, and starts the full CI
+with `gh workflow run ci.yml --ref dependency-update` — GITHUB_TOKEN pushes
+start no workflow on their own. The check itself is the version-only diff
+gate: parsed as JSON, both lockfiles plus `package.json` may differ from HEAD
+in versions and nothing else. Any git/URL/file/tag/alias spec, a `resolved`
+outside the npm registry, a lockfile entry whose tarball does not belong to
+the package the lockfile names, a missing `sha512` integrity hash, a linked
+or bundled package, or a crate not from crates.io (or without a checksum)
+fails the run. Its behavior is pinned by
+`src/ci/updateDependencies.test.ts`, which builds a scratch git repository
+per test: it accepts the checked-in files and a pure version bump, and
+refuses a git dependency, a `package.json` change beyond versions (a planted
+`postinstall` script), a crate not from crates.io, and verifies the workflow
+actually starts `ci.yml` on the branch (REQ-PLT-470, tagged
+`[utest->req~plt-470~1]`). A failed check means no pull request: nothing is
+committed and the run warns.
+
+There is deliberately no push-on-every-branch trigger in `ci.yml`: a branch
+with an open PR would build twice per push for no extra signal. A
+`concurrency` group cancels runs the newest commit supersedes.
 
 ## Requirement tracing and mutation testing
 
-Two further checks keep the tests honest. They sit beside the four layers rather than inside one.
+Three further checks keep the tests honest. They sit beside the four layers rather than inside one.
 
-- **Requirement trace.** Requirements live in `docs/requirements/` and are converted to
-  OpenFastTrace format by `scripts/oft/convert-requirements.py`. Source and test
-  files carry `[impl->req~id~1]` and `[utest->req~id~1]` tags, and `make trace` checks every
-  requirement has both. `scripts/ci/trace.sh` runs the converter self-test
-  (`scripts/oft/selftest.py`), the conversion and the trace; the `trace` CI job
-  gates it.
-- **Mutation testing.** `npm run test:mutation` (`package.json` v2.1.1,
-  Stryker 10.1.1) runs Stryker over `src/model/**` and
-  `src/llm/cost.ts`/`parse.ts` with `vitest.mutation.config.ts`. That config
-  excludes wall-clock `*.perf.test.*` files, because they fail on instrumented
-  code. Stryker is run by hand, not in CI, and keeps its incremental state in
+- **Requirement trace.** Requirements live in `docs/requirements/` (one file
+  per area plus `traceability.md`, the human-readable recovered-links matrix)
+  and are converted to OpenFastTrace format by
+  `scripts/oft/convert-requirements.py` into `docs/requirements-oft/`. Source
+  and test files carry `[impl->req~id~1]` and `[utest->req~id~1]` tags, and
+  `make trace` checks every requirement has both. `scripts/ci/trace.sh` runs
+  the converter self-test (`scripts/oft/selftest.py`), the conversion and the
+  trace; the `trace` CI job gates it. The invariant behind the gate: the
+  requirements in `docs/requirements/` must stay in sync with the code — a
+  new behavior ships with a requirement, an implementation tag, and a test
+  tag, or the trace fails.
+- **Mutation testing.** `npm run test:mutation` (`package.json` 2.1.1,
+  Stryker 10.1.1 via `stryker.config.json`) runs Stryker over `src/model/**`
+  (excluding its tests) and `src/llm/cost.ts`/`parse.ts` with
+  `vitest.mutation.config.ts`. That config excludes wall-clock `*.perf.test.*`
+  files, because they fail on instrumented code. Stryker is not a push/PR gate
+  (see the workflow below) and keeps its incremental state in
   `.cache/stryker/`.
-- **Perf tests.** `src/components/PaperList.perf.test.ts` pins that a large paper
-  list stays fast; the default unit run includes it.
+- **Perf tests.** Two suites pin wall-clock budgets inside the ordinary unit
+  run (`vite.config.ts` excludes them only from the Stryker run):
+  `src/components/PaperList.perf.test.ts` (a large paper list's search and
+  completeness must stay fast) and `src/state/store.perf.test.ts`. The store
+  suite builds a 500-paper / 100-field project with 200 marks and drives it
+  through a `bestOf(3, …)` timer: 100 `useLinkedMarkCount` link-badge
+  selectors must survive 50 unrelated store updates in under 100 ms (the
+  regression the per-field badges would hit if each update re-derived every
+  badge), and strict-mode `personPapers` counting plus `finishReady` must
+  stay under 50 ms and 2 s over 500 assigned papers. Budgets are asserted
+  with `expect(...).toBeLessThan(...)`, and the measured numbers are printed
+  as `[perf] …` log lines for humans to compare between runs.
 
 ### `mutation.yml` — the manual mutation run
 
@@ -549,7 +658,8 @@ Release installers are built by
 [release.yml](Operations-Build-Release#release-githubworkflowsreleaseyml)
 from a `v*` tag (preflight — tag matches `package.json` 2.1.1, updater pubkey
 and signing secret present — draft release, five-target build, the
-`latest.json` merge and platform check, checksums/SBOMs, Zenodo archiving on
+`latest.json` merge and platform check, checksums/SBOMs with build-provenance
+attestation, Zenodo archiving on
 publish) — it re-runs **no**
 test suite. The test gates above apply to pushes and pull requests; a tag push
 triggers neither, so what reaches a release is whatever passed CI on the code
@@ -571,6 +681,7 @@ the tag points at.
 | Wiki pages (`openwiki/`, `user-guide/`) | `npm run check:wiki` |
 | Project site or demo (`site/`, `src/demo/*`) | `npm run check:site`, `make ci-pages` |
 | Requirements or tags | `make ci-trace` |
+| CI plumbing (a `scripts/ci/*` script, a Makefile `ci-*` target, the job wiring in `ci.yml`) | `npm test` — `src/ci/ciScripts.test.ts` and `src/ci/updateDependencies.test.ts` |
 
 For a full local pre-release check, mirror CI:
 

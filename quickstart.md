@@ -109,7 +109,9 @@ make build-debug      # debug app without installer bundles (--no-bundle)
 
 make test             # npm test (renderer unit) + cargo test --manifest-path src-tauri/Cargo.toml
 npm run test:integration  # real-git integration suite (vitest.integration.config.ts); slow
-make check            # typecheck + cargo lint (fmt --check, clippy -D warnings) + make test
+
+make ci               # scripts/ci.sh — the renderer CI checks in one command
+make check            # typecheck + Rust lint (cargo fmt --check, clippy -D warnings) + all unit tests
 
 make probe            # build the CI probe app (--no-bundle --features probe --config tauri.probe.conf.json)
 node --test e2e/probe.test.mjs   # drive the probe binary via tauri-driver (after make probe)
@@ -123,9 +125,24 @@ npm scripts that matter directly: `npm test` (Vitest unit run), `npm run test:in
 
 `scripts/ci.sh` is the single source of truth for "does the app build and pass its checks":
 install → typecheck → wiki-link check → site-link check → unit tests with coverage → integration tests → `npm run build` → a guard that the normal build holds no demo data.
-Run it locally with `./scripts/ci.sh` (`SKIP_INSTALL=1` to skip the install step). See
+Run it locally with `./scripts/ci.sh` (`SKIP_INSTALL=1` to skip the install step) — `make ci`
+runs the same script. See
 [Build, CI, and Release](Operations-Build-Release) for the full pipeline, GitHub Actions
 workflows, and Docker-based builds; `docs/tauri-migration.md` documents release-signing setup.
+
+**Weekly dependency updates.** `.github/workflows/update-dependencies.yml` runs every Tuesday
+(03:23 UTC, plus a manual `workflow_dispatch`) and tries, in three fallback attempts, to raise the
+npm dependencies and `src-tauri/Cargo.lock`: (1) all npm updates including majors plus `cargo
+update`, (2) npm minor/patch plus `cargo update`, (3) npm minor/patch only. Only npm versions at
+least seven days old are taken (`npm-check-updates --cooldown 7` plus `npm install --before`), and
+every attempt must pass the local gate — `scripts/ci.sh`, the npm audit (`scripts/ci/audit.sh`),
+Rust fmt/clippy and `cargo test` — or it is rolled back; if no attempt passes, nothing is
+committed. A passing result is uploaded as a workflow artifact, and the `publish` job — which never
+runs package code and holds the only write permissions — copies just `package.json`,
+`package-lock.json` and `Cargo.lock` out of it, re-checks them with
+`scripts/check-dependency-update.mjs` (version changes only), pushes the `dependency-update`
+branch, opens/updates its pull request, and dispatches `ci.yml` on that branch so the full CI runs
+on the PR head commit. See [Build, CI, and Release](Operations-Build-Release).
 
 ## How a call crosses the seam
 
@@ -190,6 +207,8 @@ over the custom `slr-file://` scheme.*
 │   │   │                      isLegacyProjectShape / assembleLegacyProjectJson, Paper/Project
 │   │   ├── validate.ts        Checks annotated papers (required/type/enum/cardinality);
 │   │   │                      unannotated papers are skipped, not flagged
+│   │   ├── paperIndex.ts      paperById — WeakMap-cached O(1) paper lookup by id for the
+│   │   │                      store's immutable snapshots (immer drafts still scan)
 │   │   ├── annotationState.ts 5-state annotation vocabulary, filter buckets, completenessApplies
 │   │   ├── alignment.ts       StoredAlignment — persisted consolidation entry-matching mapping
 │   │   ├── pdfMarks.ts / pdfExport.ts / pdfMeta.ts / pdfText.ts   PDF mark model, export math,
@@ -226,9 +245,11 @@ over the custom `slr-file://` scheme.*
 │   │   └── ollamaApi.ts / localRuntime.ts   Typed wrappers over the ollama/localruntime commands
 │   ├── state/
 │   │   ├── store.ts           Zustand + immer store (project, papers, save, annotations,
-│   │   │                      undo/redo incl. PDF marks, currentTree seat routing) plus the
-│   │   │                      update-check state and actions (checkForUpdate, downloadUpdate,
-│   │   │                      installUpdate, noteUpdate*) — see "Self-update" above
+│   │   │                      undo/redo incl. PDF marks, currentTree seat routing); paper
+│   │   │                      lookups route through the paperById index and the per-field
+│   │   │                      link-badge count through useLinkedMarkCount + linkCountCache;
+│   │   │                      plus the update-check state and actions (checkForUpdate,
+│   │   │                      downloadUpdate, installUpdate, noteUpdate*) — see "Self-update" above
 │   │   ├── gitStore.ts        Clone flow, commit/pull/push panel, merge/delete-branch prompts,
 │   │   │                      history panel, stash (reads store.ts one-way)
 │   │   ├── aiStore.ts         AI-assisted annotation flow (own phase lifecycle; meets the main
@@ -250,9 +271,11 @@ over the custom `slr-file://` scheme.*
 ├── scripts/
 │   ├── ci.sh                  Provider-agnostic CI pipeline (the checks, in order)
 │   ├── setup.sh / setup.ps1   Build prerequisites installer (make setup)
-│   └── check-wiki-links.js    Wiki link check (npm run check:wiki)
-├── .github/workflows/         ci.yml, release.yml, mutation.yml, technical-report.yml,
-│                              pages.yml, docs-links.yml, openwiki.yml, wiki-import.yml, …
+│   ├── check-wiki-links.js    Wiki link check (npm run check:wiki)
+│   └── check-dependency-update.mjs  Version-only guard for the weekly dependency-update PR
+├── .github/workflows/         ci.yml, release.yml, update-dependencies.yml (weekly),
+│                              mutation.yml, technical-report.yml, pages.yml, docs-links.yml,
+│                              openwiki.yml, wiki-import.yml, …
 ├── Dockerfile.tauri-linux     Rust + Node image that builds Linux bundles (make docker-linux)
 ├── Dockerfile.tauri-linux-gui Image that runs SaiLoR in a browser via the container GUI
 ├── docker-compose.dev.yml     Compose for both Docker flows
@@ -271,7 +294,10 @@ Where to start for common change areas (wiki page → source entry points → ke
 | Change area / intent | Wiki page | Source entry points | Key symbols / types | Focused tests | Minimal validation |
 |---|---|---|---|---|---|
 | Annotation field value / instance lifecycle | [Architecture](architecture) | `src/state/store.ts` | `setFieldValue`, `addInstance`, `removeInstance`, `currentTree` | `src/state/store.test.ts`, `src/state/store.reviewers.test.ts` | `npm test -- src/state/store.test.ts` |
+| Paper lookup performance (O(1) by id on store snapshots) | [Architecture](architecture) | `src/model/paperIndex.ts`, `src/state/store.ts` | `paperById` (WeakMap id→Paper index per array identity; immer drafts scan linearly), `currentPaper`, `selectCurrentPaper` | `src/model/paperIndex.test.ts`, `src/state/store.perf.test.ts`, `src/components/PaperList.perf.test.ts` | `npm test -- src/model/paperIndex.test.ts` |
+| Field → PDF-mark link badge (evidence links, link counts) | [PDF Viewer and Marks](Workflows-PDF-Viewing) | `src/state/store.ts`, `src/components/Field.tsx` | `useLinkedMarkCount`, `linkCountCache`/`linkCounts` (WeakMap over the marks array), `currentPdfMarks` | `src/state/store.perf.test.ts`, `src/components/Field.test.tsx` | `npm test -- src/state/store.perf.test.ts` |
 | PDF mark (highlight/note) + its undo step | [PDF Viewer and Marks](Workflows-PDF-Viewing) | `src/components/PdfViewer.tsx`, `src/state/store.ts`, `src/model/pdfMarks.ts` | `addHighlight`, `setMarkComment`, `removeMark`, `linkMarkToField` | `src/state/store.marks.test.ts`, `src/model/pdfMarks.test.ts` | `npm test -- src/state/store.marks.test.ts` |
+| PDF rendering performance (canvas windowing) | [PDF Viewer and Marks](Workflows-PDF-Viewing) | `src/components/PdfViewer.tsx` | `PdfPage` (`renderMode` canvas vs none), `CANVAS_MARGIN`, `pagesOnScreen`/`drawFrom`/`drawTo`, `MAX_PDF_PAGES` | `src/components/PdfViewer.chrome.test.tsx` ("canvas window" tests) | `npm test -- src/components/PdfViewer.chrome.test.tsx` |
 | "Continue where you left off" reading position | [PDF Viewer and Marks](Workflows-PDF-Viewing) | `src/components/PdfViewer.tsx`, `src/state/store.ts` | `noteReadingPosition`, `initialPdfPosition`, `offsetFraction` | `src/state/store.readingPosition.test.ts`, `src/test/integration/pdfReadingPosition.integration.test.tsx` | `npm test -- src/state/store.readingPosition.test.ts` |
 | Schema resolution / model round-trip / split files | [Annotation Schema and Validation](Concepts-Annotation-Schema), [Project Data Model](Concepts-Data-Model) | `src/model/schema.ts`, `src/model/project.ts`, `src/model/annotations.ts` | `resolveSchema`, `loadProject`, `serializeProject`, `splitProjectFiles`, `isLegacyProjectShape`, `assembleLegacyProjectJson` | `src/model/model.test.ts`, `src/model/split.test.ts` | `npm test -- src/model/split.test.ts` |
 | Consolidation entry matching / alignment | [Multi-Reviewer Consolidation](Workflows-Consolidation) | `src/consolidate/align.ts`, `src/consolidate/apply.ts`, `src/state/store.ts` | `alignNode`, `alignableNodes`, `growConsolidated` | `src/consolidate/align.test.ts`, `src/consolidate/apply.test.ts` | `npm test -- src/consolidate` |
@@ -290,14 +316,16 @@ Where to start for common change areas (wiki page → source entry points → ke
 | Result view diagrams (bar, stacked, line, pie, heat map; SVG, PNG, PDF export) | [Result view diagrams](Workflows-Diagrams) | `src/model/diagram.ts`, `src/model/diagramSvg.ts`, `src/model/diagram.worker.ts`, `src/components/DiagramView.tsx`, `src/components/diagramExport.ts`, `src/model/vectorPdf.ts`, `src/model/ttf.ts` | graph to counts, worker render, well-formed SVG, vector PDF with an optional embedded subset font | `src/model/diagram.test.ts`, `src/model/vectorPdf.test.ts`, `src/model/ttf.test.ts`, `src/components/DiagramView.test.tsx` | `npm test -- src/model/diagram` |
 | Progressive loading of large projects | [Progressive Project Loading](Concepts-Progressive-Loading) | `src/state/store.ts`, `src/platform/tauri.ts`, `src/platform/projectJobs.ts` | `loadState`, `projectGeneration`, batch retry, worker jobs | `src/state/progressiveLoad.test.ts` | `npm test -- src/state/progressiveLoad.test.ts` |
 | Online demo and project site | [Online Demo and Project Site](Operations-Demo-And-Site) | `src/demo/`, `src/platform/demoAdapter.ts`, `site/`, `.github/workflows/pages.yml` | `DEMO_MODE`, `createDemoAdapter`, `npm run build:demo` | `src/demo/*.test.ts` | `npm test -- src/demo` |
-| Build / CI / release / packaging | [Build, CI, and Release](Operations-Build-Release) | `Makefile`, `scripts/ci.sh`, `.github/workflows/release.yml`, `src-tauri/tauri.conf.json` | `make build`, `make docker-linux`, tauri bundle targets | — | `./scripts/ci.sh` |
+| Weekly dependency updates | [Build, CI, and Release](Operations-Build-Release) | `.github/workflows/update-dependencies.yml`, `scripts/check-dependency-update.mjs`, `scripts/ci/audit.sh` | three-attempt update job (npm + `cargo update`, 7-day npm cooldown), `dependency-update` branch PR, version-only artifact guard | — | `./scripts/ci.sh` |
+| Build / CI / release / packaging | [Build, CI, and Release](Operations-Build-Release) | `Makefile`, `scripts/ci.sh`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/workflows/update-dependencies.yml`, `src-tauri/tauri.conf.json` | `make build`, `make ci`, `make docker-linux`, tauri bundle targets | — | `./scripts/ci.sh` |
 | Test surface (unit / integration / Rust / e2e) | [Testing Strategy](testing) | `vite.config.ts`, `vitest.integration.config.ts`, `src/test/integration/`, `e2e/probe.test.mjs` | vitest `include`/`exclude`, `make test`, `make probe` | — | `npm test` then `npm run test:integration` |
 
 ## Where to Go Next
 
 - [Architecture](architecture) — the renderer/shell split, the `PlatformAdapter` seam, the
-  Zustand stores and undo/redo (incl. undoable PDF marks), the component tree, multi-reviewer
-  consolidation with stored alignment, and why the web build is discontinued.
+  Zustand stores and undo/redo (incl. undoable PDF marks, the `paperById` lookup index and the
+  link-count cache), the component tree, multi-reviewer consolidation with stored alignment, and why
+  the web build is discontinued.
 - [Tauri Shell](Operations-Tauri-Shell) — the Rust command registry, the `slr-file://`
   protocol, path authorization, window/menu setup, and the native self-update feed.
 - [Annotation Schema and Validation](Concepts-Annotation-Schema) — `AnnotationDef`/`ResolvedDef`
@@ -312,12 +340,13 @@ Where to start for common change areas (wiki page → source entry points → ke
   construction, response parsing, and API-key security.
 - [Local Models](Workflows-Local-Models) — Ollama integration and the managed llama.cpp
   runtime for local decision models.
-- [PDF Viewer and Marks](Workflows-PDF-Viewing) — react-pdf rendering, text-selection capture,
-  highlights/notes, mark export, and reading-position persistence.
+- [PDF Viewer and Marks](Workflows-PDF-Viewing) — react-pdf rendering (canvases drawn
+  only in a window around the current page), text-selection capture, highlights/notes, mark export,
+  and reading-position persistence.
 - [Screening Mode](Workflows-Screening) — the derived Decision/Reason schema, tri-state
   status, PRISMA-style counts, and the screening UI.
 - [Build, CI, and Release](Operations-Build-Release) — the Makefile targets, CI script,
-  release packaging, and Docker-based builds.
+  the weekly dependency-update workflow, release packaging, and Docker-based builds.
 - [Knowledge Graph](Workflows-Knowledge-Graph) — the graph view of papers and annotations, its layout, and its exports.
 - [Result view diagrams](Workflows-Diagrams) — the Diagrams tab: worker pipeline, settings and SVG, PNG and PDF export.
 - [Progressive Loading](Concepts-Progressive-Loading) — how large projects load in stages and which features wait for the full load.
